@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd starts retrospectrumd at login with this file. It restarts the
+  daemon when the daemon stops unexpectedly. retro service install writes
+  a file like this one with the paths of your installation, and loads it.
+  Run these commands to install this file by hand instead.
+
+    cp org.retrospectrum.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.retrospectrum.plist
+
+  Run this command to remove it.
+
+    launchctl bootout gui/$(id -u)/org.retrospectrum
+
+  Change the path below if retro is not in /usr/local/bin.
+
+  The file defines a LaunchAgent, because desktop notifications can appear
+  only from a process in your login session, where LaunchAgents run.
+
+  The daemon-log option below sends the log of the daemon to the daemon
+  log file in the state directory. Therefore, the agent does not require a
+  StandardOutPath. That key could contain only a fixed path such as /tmp,
+  because launchd does not expand ~ or $HOME. The daemon rotates the log
+  file itself. retro config paths prints the location of the state
+  directory.
+
+  Add two strings to ProgramArguments for Prometheus: the metrics-address
+  option and an address such as 127.0.0.1:9375 (see docs/API.md).
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>org.retrospectrum</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/retro</string>
+    <string>start</string>
+    <string>--foreground</string>
+    <string>--daemon-log</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>

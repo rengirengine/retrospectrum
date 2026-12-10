@@ -1,0 +1,13 @@
+# Build output is ignored only at the top of the repository, because elixir/lib contains the daemon's sources.
+/bin/
+/lib/
+/dist/
+elixir/_build/
+elixir/deps/
+elixir/tmp/
+elixir/erl_crash.dump
+.toolchain/
+.build/
+
+# macOS Finder metadata
+.DS_Store

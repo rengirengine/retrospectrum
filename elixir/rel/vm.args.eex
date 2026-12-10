@@ -1,0 +1,6 @@
+## Erlang system time matches the clock of the operating system
+## immediately in the multi-time warp mode, even after the computer wakes.
+## This mode has been the default since Erlang/OTP 26. We set the flag to
+## make the choice explicit. retrospectrumd itself reads wall-clock time
+## with System.os_time/1, which does not depend on the time warp mode.
++C multi_time_warp

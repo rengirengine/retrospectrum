@@ -1,0 +1,102 @@
+# This workflow runs make test and make e2e in FreeBSD, OpenBSD and NetBSD
+# virtual machines of one architecture. test.yml calls it for amd64 on each
+# push, and for arm64 only on request. The reasons are in docs/CI.md.
+#
+# release.yml calls the workflow with a version instead. Each virtual
+# machine then builds and tests the release archive. The job uploads the
+# archive to the package registry of the GitLab project afterward.
+#
+# The virtual machines are vmactions images that run under QEMU on an amd64
+# runner. ci/bsd.sh installs the tools and runs the tests in each machine.
+# Each job sends its state to the GitLab pipeline of the commit with
+# ci/gitlab.sh.
+name: bsd
+
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: Architecture as vmactions names it, x86_64 or aarch64
+        type: string
+        required: true
+      goarch:
+        description: The same architecture as Go names it, for the job name
+        type: string
+        required: true
+      timeout-minutes:
+        type: number
+        required: true
+      version:
+        description: The version of the release archives, or empty for the tests
+        type: string
+        default: ''
+    secrets:
+      GITLAB_TOKEN:
+        description: The GitLab access token for the reports and the uploads (see docs/CI.md)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  bsd:
+    name: ${{ inputs.version != '' && 'archive' || 'test' }} ${{ matrix.os }}/${{ inputs.goarch }}
+    # vmactions recommends an amd64 host for both architectures.
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [freebsd, openbsd, netbsd]
+    env:
+      VERSION: ${{ inputs.version }}
+      # MODE is the argument that bsd.sh receives.
+      MODE: ${{ inputs.version != '' && 'archive' || 'test' }}
+      # The name of the job in the GitLab pipeline.
+      GITLAB_JOB: ${{ inputs.version != '' && 'archive' || 'test' }} ${{ matrix.os }}/${{ inputs.goarch }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Report the start to GitLab
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: sh ci/gitlab.sh status running "$GITLAB_JOB"
+      # Each system has a step of its own, because the uses key cannot contain
+      # an expression.
+      - if: matrix.os == 'freebsd'
+        uses: vmactions/freebsd-vm@v1
+        with:
+          arch: ${{ inputs.arch }}
+          # The copyback option copies the archive in dist/ from the
+          # virtual machine to the runner.
+          copyback: ${{ inputs.version != '' }}
+          envs: VERSION MODE
+          run: sh ci/bsd.sh "$MODE"
+      - if: matrix.os == 'openbsd'
+        uses: vmactions/openbsd-vm@v1
+        with:
+          arch: ${{ inputs.arch }}
+          # The copyback option copies the archive in dist/ from the
+          # virtual machine to the runner.
+          copyback: ${{ inputs.version != '' }}
+          envs: VERSION MODE
+          run: sh ci/bsd.sh "$MODE"
+      - if: matrix.os == 'netbsd'
+        uses: vmactions/netbsd-vm@v1
+        with:
+          arch: ${{ inputs.arch }}
+          # The copyback option copies the archive in dist/ from the
+          # virtual machine to the runner.
+          copyback: ${{ inputs.version != '' }}
+          envs: VERSION MODE
+          run: sh ci/bsd.sh "$MODE"
+      - name: Upload the archive to GitLab
+        if: inputs.version != ''
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: sh ci/gitlab.sh upload dist/retrospectrum-"$VERSION"-*.tar.gz
+      - name: Report the result to GitLab
+        if: always()
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+        run: sh ci/gitlab.sh status "$JOB_STATUS" "$GITLAB_JOB"

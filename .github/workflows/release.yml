@@ -1,0 +1,151 @@
+# This workflow builds the macOS and BSD release archives when a tag such
+# as v0.9.0 is pushed. GitHub runs it in the mirror of the GitLab
+# repository. The GitLab pipeline of the tag builds the Linux archives (see
+# .gitlab-ci.yml).
+#
+# Each job builds the archive of its platform with make release. Then it
+# runs the end-to-end test against the programs of the extracted archive
+# (see ci/archive.sh). ci/gitlab.sh then uploads the archive to the package
+# registry of the GitLab project. Each job also sends its state to the
+# GitLab pipeline of the tag. You publish the release in GitLab, with the
+# manual job release of that pipeline. The job publish starts that job for
+# alpha tags. See docs/RELEASE.md for the signing secrets and the
+# publication.
+name: release
+
+on:
+  push:
+    # The filter matches tags such as v0.9.0 and v0.9.0-rc.1, like the rules
+    # of the GitLab pipeline.
+    tags: ['v[0-9]*']
+  # You can build the archives of a tag again. Start the workflow on that
+  # tag with Run workflow on the page of the release workflow in the Actions
+  # tab.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # The version is the tag without its leading v, for example 0.9.0.
+      - id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "::error::The release workflow builds the archives of a tag. Start it on a tag, such as v0.9.0."
+            exit 1
+          fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  macos:
+    name: archive darwin/${{ matrix.goarch }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goarch: arm64, runner: macos-15 }
+          - { goarch: amd64, runner: macos-15-intel }
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # The name of the job in the GitLab pipeline.
+      GITLAB_JOB: archive darwin/${{ matrix.goarch }}
+      OTP_VERSION: 28.5.0.6
+      ELIXIR_VERSION: 1.19.6
+      # The Erlang runtime is built for macOS 13 as well, because Go
+      # supports macOS 13 and newer. The script package.sh fails when a
+      # program requires a newer macOS than MACOS_MINIMUM.
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      MACOS_MINIMUM: '13.0'
+    steps:
+      - uses: actions/checkout@v5
+      - name: Report the start to GitLab
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: sh ci/gitlab.sh status running "$GITLAB_JOB"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - id: erlang-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/erlang
+          key: erlang-${{ env.OTP_VERSION }}-elixir-${{ env.ELIXIR_VERSION }}-macos-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ matrix.goarch }}
+      - name: Build Erlang and Elixir for macOS 13
+        if: steps.erlang-cache.outputs.cache-hit != 'true'
+        run: sh ci/macos-erlang.sh "$HOME/erlang"
+      - run: |
+          echo "$HOME/erlang/bin" >> "$GITHUB_PATH"
+          echo "$HOME/erlang/elixir/bin" >> "$GITHUB_PATH"
+      - name: Prepare signing and notarization
+        env:
+          CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: sh ci/macos-signing.sh
+      - run: sh ci/archive.sh
+      - name: Upload the archive to GitLab
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: sh ci/gitlab.sh upload dist/retrospectrum-"$VERSION"-darwin-*.tar.gz
+      - name: Report the result to GitLab
+        if: always()
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+        run: sh ci/gitlab.sh status "$JOB_STATUS" "$GITLAB_JOB"
+
+  bsd-amd64:
+    needs: version
+    uses: ./.github/workflows/bsd.yml
+    with:
+      arch: x86_64
+      goarch: amd64
+      timeout-minutes: 60
+      version: ${{ needs.version.outputs.version }}
+    secrets:
+      GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+
+  # A build can take hours, because the arm64 machines are emulated. The
+  # release job in GitLab requires these archives as well.
+  bsd-arm64:
+    needs: version
+    uses: ./.github/workflows/bsd.yml
+    with:
+      arch: aarch64
+      goarch: arm64
+      timeout-minutes: 300
+      version: ${{ needs.version.outputs.version }}
+    secrets:
+      GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+
+  # This job releases alpha tags, such as v0.1.0-alpha.1, without a manual
+  # step. It runs after all archive jobs of the workflow have succeeded.
+  # The BSD archives for arm64 take the longest. Therefore, the Linux
+  # archives of the GitLab pipeline are normally uploaded by then.
+  # ci/gitlab.sh checks that the package contains all ten archives. Then it
+  # starts the manual job release in the GitLab pipeline of the tag. You
+  # release other tags with that job yourself.
+  publish:
+    if: contains(github.ref_name, '-alpha.')
+    needs: [version, macos, bsd-amd64, bsd-arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start the job release in GitLab
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: sh ci/gitlab.sh publish

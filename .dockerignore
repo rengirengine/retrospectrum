@@ -1,0 +1,10 @@
+.git
+.build
+.superpowers
+**/.DS_Store
+bin
+lib
+dist
+elixir/_build
+elixir/tmp
+elixir/erl_crash.dump

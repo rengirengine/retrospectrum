@@ -1,0 +1,23 @@
+# systemd runs retrospectrumd as a user service with this unit.
+# retro service install writes a unit like this one with the paths of your
+# installation, and enables it. Run these commands to install this file by
+# hand instead.
+#
+#   cp retrospectrum.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now retrospectrum
+#
+# Run journalctl --user -u retrospectrum to read the daemon's log. Change
+# the path in ExecStart and ExecReload if retro is not in /usr/local/bin.
+# Add --metrics-address 127.0.0.1:9375 to ExecStart for Prometheus (see
+# docs/API.md).
+[Unit]
+Description=retrospectrum measuring daemon
+
+[Service]
+ExecStart=/usr/local/bin/retro start --foreground
+ExecReload=/usr/local/bin/retro reload
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
