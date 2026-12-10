@@ -27,6 +27,13 @@ FreeBSD)
   ;;
 OpenBSD)
   pkg_add -I go bash elixir
+  # Elixir pulls in Erlang. Its unversioned tools live in the OTP bin directory.
+  for dir in /usr/local/lib/erlang[0-9]*/bin; do
+    if [ -x "$dir/erl" ]; then
+      PATH=$dir:$PATH
+      break
+    fi
+  done
   ;;
 NetBSD)
   /usr/sbin/pkg_add go bash elixir
