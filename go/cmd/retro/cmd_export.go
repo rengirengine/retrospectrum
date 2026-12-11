@@ -18,18 +18,17 @@ import (
 
 const exportUsage = `usage: retro export TARGET [--format csv|json|svg] [options]
 
-This command writes the measurements of a target over a time window as CSV
-or JSON, or draws them as an SVG chart in the style of SmokePing. The rows
-before the first round of a new target are left out.
+Export a target's measurements for the selected time window as CSV, JSON
+or a SmokePing-style SVG chart. For a new target, the export begins with
+its first recorded round.
 
 options:
   --format FORMAT  csv (one row per round), json or svg (a SmokePing-style chart).
-                   The extension of --output sets the format when --format is
-                   not given.
-  --last SPAN      window ending now (default 24h)
-  --since TIME     window start instead of --last, such as yesterday, today,
-                   14:00, 2d (two days ago), 2024-12-05 or "2024-12-05 14:00"
-  --until TIME     window end (default now), in the formats of --since
+                   If you omit --format, the output file extension sets the format.
+  --last SPAN      window length (default 24h)
+  --since TIME     set the start time, overriding --last. Examples include today,
+                   yesterday, 14:00, 2d (two days ago), 2024-12-05 or "2024-12-05 14:00"
+  --until TIME     set the end time (default now) using the same formats as --since
   --output FILE    write to FILE instead of standard output
   --config FILE`
 
@@ -149,7 +148,7 @@ func writeExportedDocument(invocation *invocation, options exportOptions, docume
 	if err != nil {
 		return printFailure(invocation, "%v", err)
 	}
-	fmt.Fprintf(invocation.stderr, "The file %s was written (%s, format %s).\n", options.outputPath, plural(roundCount, "round"), options.format)
+	fmt.Fprintf(invocation.stderr, "Exported %s to %s in %s format.\n", plural(roundCount, "round"), options.outputPath, strings.ToUpper(options.format))
 	return exitSuccess
 }
 

@@ -175,7 +175,7 @@ func TestServiceInstallDryRunChangesNothing(t *testing.T) {
 
 	result := runServiceCLI(t, home, "service", "install", "--dry-run")
 	requireSuccess(t, result)
-	requireContains(t, result.stdout, "retro would first stop the service", configurationPath, "/usr/local/bin:/usr/bin:/bin")
+	requireContains(t, result.stdout, "If the service is running, retro would ask ", configurationPath, "/usr/local/bin:/usr/bin:/bin")
 	for _, serviceDirectory := range []string{filepath.Join(home, "Library"), filepath.Join(home, ".config", "systemd")} {
 		if _, err := os.Stat(serviceDirectory); err == nil {
 			t.Fatalf("--dry-run must not write the service file, but %s exists", serviceDirectory)
@@ -194,7 +194,7 @@ func TestServiceInstallChecksTheConfigurationFirst(t *testing.T) {
 	home := t.TempDir()
 	result := runServiceCLI(t, home, "service", "install", "--dry-run")
 	if result.exitCode != exitFailure || !strings.Contains(result.stderr, "retro config init") ||
-		!strings.Contains(result.stderr, "the service was not installed") {
+		!strings.Contains(result.stderr, "Fix these configuration errors before installing the service.") {
 		t.Fatalf("a missing configuration must stop install: %+v", result)
 	}
 

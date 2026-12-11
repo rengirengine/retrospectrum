@@ -19,20 +19,19 @@ import (
 
 const dumpUsage = `usage: retro dump TARGET [--exact] [--config FILE]
 
-This command writes the target's round-robin database as XML in the format
-of "rrdtool dump". The programs "rrdtool restore" and "retro import-rrdtool"
-can read this XML. Add --exact to write all numbers with full precision
-instead of the 11 digits of rrdtool.`
+Export the target's round-robin database as XML for rrdtool restore or
+retro import-rrdtool. By default, the dump uses rrdtool's 11-digit
+precision. Add --exact to preserve the full precision of each number.`
 
 const importUsage = `usage: retro import-rrdtool DUMP.xml --target TARGET [--overwrite] [--config FILE]
 
-This command imports the history of an old SmokePing target from a dump that
-you create on the old computer.
+Import a target's measurement history from a SmokePing database. Create
+the XML dump on the computer that holds the original database.
 
   rrdtool dump /var/lib/smokeping/Group/Target.rrd > Target.xml
 
-The dump must have SmokePing's data sources and as many pings as the target.
-Its step must be the step of the target.`
+The dump must use SmokePing's data sources. Its measurement interval
+(step) and number of pings per round must match the target's settings.`
 
 type dumpOptions struct {
 	configurationPath string
@@ -110,7 +109,7 @@ func runImport(invocation *invocation, arguments []string) int {
 		return printFailure(invocation, "%v", err)
 	}
 	lastUpdate := time.Unix(database.LastUpdateUnixSeconds(), 0).Format("2006-01-02 15:04 MST")
-	fmt.Fprintf(invocation.stdout, "The dump %s was imported into %s (last update %s).\n", options.dumpPath, destination, lastUpdate)
+	fmt.Fprintf(invocation.stdout, "Imported %s into %s. The last recorded update was at %s.\n", options.dumpPath, destination, lastUpdate)
 	return exitSuccess
 }
 

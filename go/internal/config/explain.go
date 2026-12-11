@@ -107,11 +107,11 @@ func compareExplanationKeys(key string, otherKey string) int {
 // writeGroup writes the reason why a target is not measured.
 func (writer *explanationWriter) writeGroup(target *TargetSection) {
 	if len(target.MultihostMembers) > 0 {
-		writer.writef("\nThis section is a multihost group of the targets %s. It is not measured itself.\n",
+		writer.writef("\nThis multihost group has no measurements of its own. Its member targets are %s.\n",
 			strings.Join(target.MultihostMembers, ", "))
 		return
 	}
-	writer.writef("\nThis section is a group without a host. It is not measured itself.\n")
+	writer.writef("\nThis section groups targets. Only targets with a host are measured.\n")
 }
 
 // writeProbe writes the target's probe, with its step, pings and offset,
@@ -119,7 +119,7 @@ func (writer *explanationWriter) writeGroup(target *TargetSection) {
 func (writer *explanationWriter) writeProbe(target *TargetSection, instance *ProbeInstance) {
 	declaration := "declared at " + instance.Position.String()
 	if instance.Implicit {
-		declaration = "not declared in *** Probes ***, with the type's defaults"
+		declaration = "using type defaults because it has no entry in *** Probes ***"
 	}
 	writer.writef("\nProbe %s (type %s, %s)\n", instance.Name, instance.Type, declaration)
 	stepValue := instance.Variables["step"]

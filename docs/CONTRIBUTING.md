@@ -3,15 +3,39 @@
 Read [STYLE.md](STYLE.md) and [DESIGN.md](DESIGN.md) before you write
 code.
 
+## Before a change
+
+Run `make test` before and after a change. The Go part runs
+`go vet ./...` to check the packages for mistakes, then
+`go test -count=1 ./...` to run the tests without reusing cached
+results. The CLI tests use a fake daemon. The Elixir tests use the newly
+built `bin/retro` as their worker.
+
+Run `make e2e` as well if you change the daemon or the commands that
+communicate with it. This test runs the CLI against a real daemon.
+
+Also check the formatting and the compiler warnings. From the root of
+the repository, run each check in the directory of its language.
+
+```sh
+# Print differences from Go's standard formatting.
+(cd go && gofmt -d .)
+# Check the formatting of the Elixir files.
+(cd elixir && mix format --check-formatted)
+# Compile the daemon and fail if the compiler prints a warning.
+(cd elixir && mix compile --warnings-as-errors)
+```
+
 ## Tests
 
-`make test` runs the Go tests and then the Elixir tests. The tests of the
-CLI use a fake daemon. The Elixir tests use the newly built `bin/retro` as
-their worker. Therefore, the daemon is tested against the real Go code.
+`make all-tests` runs the following checks as well as `make test` and
+`make e2e`. Run the individual targets from the root of the repository.
 
-`make all-tests` also runs the race detector, fuzzing, builds and go vet
-for ten platforms, and an end-to-end test of the built programs. The
-header of the [Makefile](../Makefile) describes the targets.
+| Command | What it checks |
+|---|---|
+| `make test-race` | Runs the Go tests with the race detector. |
+| `make fuzz` | Runs each Go fuzz target for ten seconds. Set `FUZZTIME` to change the duration. |
+| `make cross` | Builds the CLI and compiles the tests for all ten platforms. It also runs go vet for each platform. |
 
 Many tests compare the results of retrospectrum with an independent
 source of truth, because it must store the same numbers as SmokePing.
@@ -24,34 +48,8 @@ source of truth, because it must store the same numbers as SmokePing.
 * The results of the alert pattern matcher are compared with those of a
   brute-force matcher.
 
-## Before a change
+See [Continuous integration](CI.md#push-triggers) for the tests that
+run after a push and [BSD on arm64](CI.md#bsd-on-arm64) to request
+those jobs.
 
-Run `make test` before and after a change. Run `make e2e` as well if you
-change the daemon or the commands that communicate with it. The
-end-to-end test is the only test that runs the CLI against a real daemon.
-The other tests check each side separately.
-
-Also check the formatting and the compiler warnings.
-
-```sh
-(cd go && gofmt -d . && go vet ./... && go test -count=1 ./...)
-(cd elixir && mix format --check-formatted && mix compile --warnings-as-errors)
-```
-
-## CI
-
-The GitLab pipeline runs `make test` and `make e2e` on Linux for amd64
-and arm64 after each push to GitLab. The other targets of
-`make all-tests` run once, on Linux. GitHub Actions runs the same tests in
-the GitHub mirror, on macOS for amd64 and arm64, and on FreeBSD, OpenBSD
-and NetBSD for amd64. GitLab lists these jobs in the pipeline of the
-commit as well. See [CI.md](CI.md) for the details.
-
-The BSD jobs on arm64 run after a push only when a commit message of the
-push contains `[bsd]`, as in this example. They also run when you start
-the test workflow by hand (see [CI.md](CI.md)). Runs on these emulated
-machines take hours.
-
-```sh
-git commit -m "icmp: fix the raw socket fallback [bsd]"
-```
+[Documentation](README.md)

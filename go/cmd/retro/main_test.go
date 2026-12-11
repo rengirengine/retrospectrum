@@ -172,7 +172,7 @@ func TestBadFlagNamesTheCommand(t *testing.T) {
 		t.Fatalf("the whole usage follows the problem:\n%s", r.stderr)
 	}
 	r = runCLI(t, t.TempDir(), "ping", "--count", "x", "y")
-	if r.exitCode != 2 || !strings.Contains(r.stderr, `"x" is not a valid value for --count (it requires a whole number)`) {
+	if r.exitCode != 2 || !strings.Contains(r.stderr, `"x" is not a valid value for --count. Use a whole number`) {
 		t.Fatalf("%+v", r)
 	}
 	r = runCLI(t, t.TempDir(), "show", "Cloudflare", "--last")
@@ -191,23 +191,23 @@ func TestBadFlagNamesTheCommand(t *testing.T) {
 // subcommand that does not have subcommands.
 func TestCommandsWithoutArgumentsRejectThem(t *testing.T) {
 	commandLines := map[string][]string{
-		"config check does not take arguments, but got [\"/etc/smokeping/config\"] (give the file with --config FILE)": {
+		"config check does not take positional arguments (\"/etc/smokeping/config\"). Specify the file with --config FILE": {
 			"config", "check", "/etc/smokeping/config"},
-		"config paths does not take arguments":                                  {"config", "paths", "extra"},
-		"config init does not take arguments":                                   {"config", "init", "extra"},
-		"status does not take arguments":                                        {"status", "Cloudflare"},
-		"report does not take arguments":                                        {"report", "Cloudflare"},
-		"start does not take arguments":                                         {"start", "extra"},
-		"doctor does not take arguments":                                        {"doctor", "extra"},
-		"version does not take arguments":                                       {"version", "extra"},
-		"alerts list does not take arguments":                                   {"alerts", "list", "extra"},
-		"alerts test does not take arguments":                                   {"alerts", "test", "--pattern", ">0%", "--history", "0%", "extra"},
-		"completion targets does not take arguments":                            {"completion", "targets", "extra"},
+		"config paths does not take positional arguments":                       {"config", "paths", "extra"},
+		"config init does not take positional arguments":                        {"config", "init", "extra"},
+		"status does not take positional arguments":                             {"status", "Cloudflare"},
+		"report does not take positional arguments":                             {"report", "Cloudflare"},
+		"start does not take positional arguments":                              {"start", "extra"},
+		"doctor does not take positional arguments":                             {"doctor", "extra"},
+		"version does not take positional arguments":                            {"version", "extra"},
+		"alerts list does not take positional arguments":                        {"alerts", "list", "extra"},
+		"alerts test does not take positional arguments":                        {"alerts", "test", "--pattern", ">0%", "--history", "0%", "extra"},
+		"completion targets does not take positional arguments":                 {"completion", "targets", "extra"},
 		"stop does not take arguments":                                          {"stop", "extra"},
 		"reload does not take arguments":                                        {"reload", "extra"},
-		"events does not take arguments":                                        {"events", "extra"},
-		"service install does not take arguments":                               {"service", "install", "--dry-run", "extra"},
-		"service uninstall does not take arguments":                             {"service", "uninstall", "--dry-run", "extra"},
+		"events does not take positional arguments":                             {"events", "extra"},
+		"service install does not take positional arguments":                    {"service", "install", "--dry-run", "extra"},
+		"service uninstall does not take positional arguments":                  {"service", "uninstall", "--dry-run", "extra"},
 		"worker does not take arguments":                                        {"worker", "extra"},
 		"show does not have subcommands (run `retro help show`":                 {"help", "show", "x"},
 		"config check does not have subcommands (run `retro help config check`": {"help", "config", "check", "x"},
@@ -373,6 +373,10 @@ func TestConfigInitWritesAStarterAndRefusesToOverwrite(t *testing.T) {
 	if r := runCLI(t, home, "config", "init"); r.exitCode != 1 || !strings.Contains(r.stderr, "already exists") {
 		t.Fatalf("second init: %+v", r)
 	}
+	customPath := filepath.Join(home, "alternate config")
+	r = runCLI(t, home, "config", "init", "--config", customPath)
+	requireSuccess(t, r)
+	requireContains(t, r.stdout, customPath, "same --config argument", "retro config check", "retro start")
 }
 
 // ---------------------------------------------------------------- show, report, export
@@ -418,8 +422,8 @@ func TestShowReportAndExport(t *testing.T) {
 	// The words of the caption are compared with single spaces, because the
 	// caption is wrapped.
 	words := strings.Join(strings.Fields(r.stdout), " ")
-	requireContains(t, words, "Internet.Cloudflare Round-trip times to 127.0.0.1 in ms,", "It averaged 12.0 ms",
-		"All pings were answered.", "The probe sends 5 TCPPing pings every 5 minutes.")
+	requireContains(t, words, "Internet.Cloudflare Round-trip times to 127.0.0.1 in ms,", "The recorded medians averaged 12.0 ms",
+		"Every ping received a reply.", "The probe sends 5 TCPPing pings every 5 minutes.")
 	if strings.Contains(r.stdout, "·") {
 		t.Fatalf("the chart must not contain middle dots:\n%s", r.stdout)
 	}
@@ -457,7 +461,7 @@ func TestShowReportAndExport(t *testing.T) {
 	// The extension of the output file sets the format.
 	r = runCLI(t, home, "export", "Quad9", "--last", "1h", "--output", svg)
 	requireSuccess(t, r)
-	requireContains(t, r.stderr, "format svg")
+	requireContains(t, r.stderr, "in SVG format.")
 	svgData, _ := os.ReadFile(svg)
 	if !bytes.HasPrefix(svgData, []byte("<svg")) {
 		t.Fatalf("svg file: %.60q", svgData)
@@ -487,10 +491,10 @@ func TestAlertsExplainAndTest(t *testing.T) {
 
 	r = runCLI(t, home, "alerts", "test", "--type", "rtt", "--pattern", "<10,>100", "--history", "5, 120")
 	requireSuccess(t, r)
-	requireContains(t, r.stdout, "matches: yes")
+	requireContains(t, r.stdout, "The pattern matches this history.")
 	r = runCLI(t, home, "alerts", "test", "--type", "rtt", "--pattern", "<10,>100", "--history", "120,U")
 	requireSuccess(t, r)
-	requireContains(t, r.stdout, "matches: no")
+	requireContains(t, r.stdout, "The pattern does not match this history.")
 
 	writeConfig(t, home, fmt.Sprintf(exampleConfig, 9))
 	r = runCLI(t, home, "alerts", "list")
@@ -502,7 +506,7 @@ func TestAlertsExplainAndTest(t *testing.T) {
 		"*** Targets ***\n+ A\nhost = 192.0.2.1\nalerts = quiet\nalertee = notification\n")
 	r = runCLI(t, home, "alerts", "list")
 	requireSuccess(t, r)
-	requireContains(t, r.stdout, "recipients: none", "notifications: when the pattern starts")
+	requireContains(t, r.stdout, "recipients: only recipients listed in each target's alertee setting", "notifications: when the pattern starts")
 }
 
 // runCLIWithShortState runs retro with a state directory under /tmp
@@ -564,7 +568,7 @@ func TestDoctorFailsOnProblemsThatMustBeFixed(t *testing.T) {
 		t.Fatalf("exit code %d, want %d:\n%s", r.exitCode, exitFailure, r.stdout)
 	}
 	requireContains(t, r.stdout,
-		"[!!] alert program /no/such/alert-program cannot run, because it does not exist",
+		"[!!] cannot run alert program /no/such/alert-program: it does not exist",
 		"retro alerts send-test")
 }
 
@@ -624,7 +628,7 @@ func TestProbesListsTypesAndTheirSettings(t *testing.T) {
 
 	r = runCLI(t, home, "probes", "tcpping") // letter case is ignored on the command line
 	requireSuccess(t, r)
-	requireContains(t, r.stdout, "TCPPing:", "Time to complete a TCP handshake",
+	requireContains(t, r.stdout, "TCPPing:", "Measures how long a TCP handshake takes",
 		"port", "default 80", "TCP port to connect to",
 		"timeout", "seconds", "on the probe or on a target",
 		"forks", "on the probe only")
@@ -669,8 +673,8 @@ func TestFirstStepInProgressIsExplained(t *testing.T) {
 
 	r := runCLI(t, home, "show", "Cloudflare")
 	requireSuccess(t, r)
-	requireContains(t, r.stdout, "Internet.Cloudflare does not have a completed step in this window yet",
-		"in the step that ends at "+stepEnd)
+	requireContains(t, r.stdout, "The latest round for Internet.Cloudflare ran at ",
+		"Its measurement interval ends at "+stepEnd)
 	if strings.Contains(r.stdout, "┤") {
 		t.Fatalf("an empty chart must not be drawn:\n%s", r.stdout)
 	}
@@ -678,16 +682,16 @@ func TestFirstStepInProgressIsExplained(t *testing.T) {
 	r = runCLI(t, home, "report")
 	requireSuccess(t, r)
 	unwrapped := strings.Join(strings.Fields(r.stdout), " ")
-	requireContains(t, unwrapped, "Waiting for a completed step in this window: Internet.Cloudflare.",
-		"Its latest round is in the step that ends at "+stepEnd, "Not measured yet: Internet.Quad9.")
-	if strings.Count(r.stdout, "Internet.Cloudflare") != 1 || strings.Contains(r.stdout, "median ms") {
+	requireContains(t, unwrapped, "Waiting for the first complete interval for Internet.Cloudflare.",
+		"Its latest measurement interval ends at "+stepEnd, "Not measured yet: Internet.Quad9.")
+	if strings.Count(r.stdout, "Internet.Cloudflare") != 1 || strings.Contains(r.stdout, "avg median") {
 		t.Fatalf("a target without a completed step belongs below the table, once:\n%s", r.stdout)
 	}
 
 	// An older window does not contain the latest round. Its chart is drawn
 	// as usual.
 	r = runCLI(t, home, "show", "Cloudflare", "--since", "2020-01-01 00:00", "--until", "2020-01-02 00:00")
-	if strings.Contains(r.stdout, "completed step") {
+	if strings.Contains(r.stdout, "Its measurement interval ends at") {
 		t.Fatalf("a window before the latest round has nothing in progress:\n%s", r.stdout)
 	}
 }

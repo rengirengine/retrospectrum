@@ -1,8 +1,8 @@
 # Style guide
 
-This guide is opinionated. Good code might be described with the following characteristics:
+Here is an opinionated view on a good style:
 
-* Modifying the code is safe, as in OCaml.
+* Modifying the code is straightforward, as in OCaml.
 * Names are verbose, as in Java.
 * Data formats are well defined, as in Elm.
 * There is only one way to do something, as in Go.
@@ -95,27 +95,33 @@ should be conformed to Go, e.g. `if err := f(); err != nil`. Clever shortcuts in
 
 ### Before and after
 
+Use the names of the quantities in a report. A round has data when its
+packet loss is known, even when it lost every ping.
+
 ```go
 // before
-fs := newFlags(inv, "report", reportUsage)
-m, l := summary.MedianRoundTripTimeMilliseconds, summary.PacketLossPercent
+l := summary.PacketLossPercent
 line.RoundsInWindow, line.RoundsWithData = summary.RoundsInWindow, l.CountOfNumbers
-less := map[string]func(a, b reportLine) bool{ ... }[*order]
 
 // after
-flagSet := newFlagSet("report")
-medians := summary.MedianRoundTripTimeMilliseconds
 line.RoundsInWindow = summary.RoundsInWindow
 line.RoundsWithData = summary.PacketLossPercent.CountOfNumbers
-switch name { ... }
 ```
+
+Name the fields of an archive so that the step count and the row count
+can be read at the point where they are set.
 
 ```go
 // before
-{"AVERAGE", 0.5, 1, 1008, Position{}},
+archive := Archive{"AVERAGE", 0.5, 1, 1008, Position{}}
 
 // after
-{ConsolidationFunction: "AVERAGE", XFilesFactor: 0.5, StepsPerRow: 1, Rows: 1008},
+archive := Archive{
+	ConsolidationFunction: "AVERAGE",
+	XFilesFactor:          0.5,
+	StepsPerRow:           1,
+	Rows:                  1008,
+}
 ```
 
 ### rrdtool's algorithm as an exception
@@ -174,3 +180,5 @@ before it is added, so that arm64 and amd64 store the same bits.
 * Some tests replace a collaborator through an option, such as
   `:record_event` and `:evaluate`. Document these options in the `@doc`
   of `start_link`.
+
+[Documentation](README.md)

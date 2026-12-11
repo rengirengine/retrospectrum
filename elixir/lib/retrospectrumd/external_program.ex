@@ -162,9 +162,7 @@ defmodule Retrospectrumd.ExternalProgram do
         kill_program(port)
         close_port(port)
 
-        {:error,
-         "#{program_path} did not finish within #{describe_timeout(timeout_milliseconds)} " <>
-           "and was killed together with the processes that it started"}
+        {:error, "#{program_path} timed out after #{describe_timeout(timeout_milliseconds)}"}
     end
   end
 

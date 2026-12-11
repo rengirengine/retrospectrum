@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -160,7 +161,7 @@ func TestStatusShowsTargetsProbesAlertsAndSleep(t *testing.T) {
 		"TCPPing", "300 s", "7", // probe, step, rounds completed
 		"Internet.Cloudflare", "12.3", "5.0", "packetloss",
 		"Internet.Fresh", "not measured yet",
-		"after it slept for 1 h 12 min")
+		"after 1 h 12 min of sleep")
 	// Times are printed as local clock times, not in ISO 8601 with a Z.
 	if strings.Contains(r.stdout, "T22:15:50Z") || !regexp.MustCompile(`\d\d:\d\d`).MatchString(r.stdout) {
 		t.Fatalf("times should be local clock times:\n%s", r.stdout)
@@ -208,8 +209,8 @@ func TestNeverMeasuredTargetAdviceDependsOnTheDaemon(t *testing.T) {
 	if result.exitCode != exitFailure {
 		t.Fatalf("show of a target without data must fail: %+v", result)
 	}
-	requireContains(t, result.stderr, "Internet.Fresh has not been measured yet", "The daemon is running.",
-		"The next round that measures it starts at "+nextRound)
+	requireContains(t, result.stderr, "Internet.Fresh has not been measured yet",
+		"The daemon has it on its schedule. The next round starts at "+nextRound)
 	if strings.Contains(result.stderr, "retro start") {
 		t.Fatalf("while the daemon runs, the advice must not be to start it:\n%s", result.stderr)
 	}
@@ -222,7 +223,7 @@ func TestNeverMeasuredTargetAdviceDependsOnTheDaemon(t *testing.T) {
 	// The report wraps its lines, which the comparison undoes.
 	unwrapped := strings.Join(strings.Fields(result.stdout), " ")
 	requireContains(t, unwrapped, "Not measured yet: Internet.Fresh, Internet.Added.",
-		"The next round that measures Internet.Fresh starts at "+nextRound,
+		"The daemon has Internet.Fresh on its schedule. The next round starts at "+nextRound,
 		"The running daemon does not measure Internet.Added yet. Load the changed configuration with `retro reload`.")
 
 	daemon.statusDocument = strings.Replace(fakeStatusWithANeverMeasuredTarget,
@@ -301,6 +302,48 @@ func TestEventsAcrossARotation(t *testing.T) {
 	}
 }
 
+// A FIFO holds the previous-file read open until the test has rotated the
+// current file. The two retained files must then be read as a pair.
+func TestEventsRotationWhileReadingHistory(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.jsonl")
+	previous := rotatedEventLogPath(log)
+	if err := syscall.Mkfifo(previous, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeEventLog(t, log, [3]string{"alert_raised", "A", "middle"})
+	follower := &eventLogFollower{path: log}
+	type result struct {
+		events []map[string]any
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer follower.close()
+		events, err := follower.readHistory(0)
+		done <- result{events, err}
+	}()
+
+	writer, err := os.OpenFile(previous, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := os.Rename(log, previous); err != nil {
+		t.Fatal(err)
+	}
+	writeEventLog(t, log, [3]string{"alert_cleared", "A", "last"})
+	if _, err := fmt.Fprintln(writer, `{"description":"first"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil || len(got.events) != 2 || got.events[0]["description"] != "middle" || got.events[1]["description"] != "last" {
+		t.Fatalf("want middle then last after rotation, got %v (%v)", got.events, got.err)
+	}
+}
+
 // ---------------------------------------------------------------- the metrics address
 
 func TestStatusShowsTheMetricsAddress(t *testing.T) {
@@ -334,13 +377,13 @@ func TestMetricsAddressIsAnIPAddressWithAPort(t *testing.T) {
 		}
 	}
 	problems := map[string]string{
-		"localhost:9375":     `requires an IP address instead of "localhost", such as 127.0.0.1 for this computer only`,
-		":9375":              `requires an IP address instead of ""`,
-		"9375":               "is not an IP address with a port, such as 127.0.0.1:9375",
-		"127.0.0.1":          "is not an IP address with a port",
+		"localhost:9375":     `Replace "localhost" with an IP address, such as 127.0.0.1 for local access`,
+		":9375":              `Replace "" with an IP address`,
+		"9375":               "Use an IP address and port, such as 127.0.0.1:9375",
+		"127.0.0.1":          "Use an IP address and port",
 		"127.0.0.1:0":        "requires a port from 1 to 65535",
 		"127.0.0.1:65536":    "requires a port from 1 to 65535",
-		"[fe80::1%en0]:9375": "requires an IP address",
+		"[fe80::1%en0]:9375": `Replace "fe80::1%en0" with an IP address`,
 	}
 	for address, want := range problems {
 		result := runCLI(t, t.TempDir(), "start", "--metrics-address", address)
@@ -426,7 +469,7 @@ func TestStartReportsADaemonThatExitsDuringItsStart(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 10*time.Second {
 		t.Fatalf("retro start waited %v for a daemon that had exited", elapsed)
 	}
-	requireContains(t, result.stderr, "stopped during its start (exit status 1)", "retrospectrumd: cannot listen on the socket")
+	requireContains(t, result.stderr, "exited during startup (exit status 1)", "retrospectrumd: cannot listen on the socket")
 }
 
 func TestStartRefusesASocketPathThatIsTooLong(t *testing.T) {
@@ -479,7 +522,7 @@ func TestStatusShowsProblemsAlertTimesAndAnOldDaemon(t *testing.T) {
 	requireSuccess(t, r)
 	requireContains(t, r.stdout,
 		"retrospectrumd 0.9.0-dev (process 4242)",
-		"The daemon was started by retro 0.1.0-old, but this retro program is version "+version,
+		"The daemon is using worker version 0.1.0-old. This copy of retro is version "+version,
 		"packetloss since "+localClock(1700000170),
 		"problems:",
 		"  probe Curl: the round that started at "+localClock(1700000150)+" failed: the worker stopped",
@@ -558,7 +601,7 @@ func TestEventsFilters(t *testing.T) {
 	}
 	r = d.run(t, "events", "--target", "Nowhere")
 	requireSuccess(t, r)
-	requireContains(t, r.stdout, "did not record any events that match --target and --kind")
+	requireContains(t, r.stdout, "No events matched your filters")
 }
 
 // synchronizedBuffer is a bytes.Buffer that a goroutine may write while
@@ -601,9 +644,11 @@ func TestEventsFollowTheLogAcrossARotation(t *testing.T) {
 	directory := t.TempDir()
 	log := filepath.Join(directory, "events.jsonl")
 	writeEventLog(t, log, [3]string{"daemon_started", "", "Old event."})
-	events, offsetBytes, err := readRotatedEvents(log, 0)
+	follower := &eventLogFollower{path: log}
+	t.Cleanup(follower.close)
+	events, err := follower.readHistory(0)
 	if err != nil || len(events) != 1 {
-		t.Fatalf("readRotatedEvents: %v %v", events, err)
+		t.Fatalf("readHistory: %v %v", events, err)
 	}
 
 	output := &synchronizedBuffer{}
@@ -612,21 +657,25 @@ func TestEventsFollowTheLogAcrossARotation(t *testing.T) {
 	stop := make(chan struct{})
 	finished := make(chan int)
 	go func() {
-		finished <- followEvents(invocation, log, nil, offsetBytes, options, stop)
+		finished <- followEvents(invocation, follower, nil, options, stop)
 	}()
+	t.Cleanup(func() {
+		close(stop)
+		if code := <-finished; code != exitSuccess {
+			t.Errorf("exit code %d:\n%s", code, output.String())
+		}
+	})
 	waitForOutput(t, output, "Waiting for new events")
 	writeEventLog(t, log, [3]string{"alert_raised", "A", "Raised before the rotation."}, [3]string{"round_failed", "", "Not an alert."})
 	waitForOutput(t, output, "Raised before the rotation.")
 	// The daemon writes one more line to the old log, renames it and
 	// starts a new one.
 	writeEventLog(t, log, [3]string{"alert_cleared", "A", "Cleared in the old log."})
-	os.Rename(log, log+".1")
+	if err := os.Rename(log, log+".1"); err != nil {
+		t.Fatal(err)
+	}
 	writeEventLog(t, log, [3]string{"alert_raised", "B", "Raised in the new log."})
 	waitForOutput(t, output, "Raised in the new log.")
-	close(stop)
-	if exitCode := <-finished; exitCode != exitSuccess {
-		t.Fatalf("exit code %d:\n%s", exitCode, output.String())
-	}
 	text := output.String()
 	requireContains(t, text, "Cleared in the old log.")
 	if strings.Contains(text, "Old event.") || strings.Contains(text, "Not an alert.") {
@@ -634,6 +683,32 @@ func TestEventsFollowTheLogAcrossARotation(t *testing.T) {
 	}
 	if strings.Index(text, "Cleared in the old log.") > strings.Index(text, "Raised in the new log.") {
 		t.Fatalf("the events are out of order:\n%s", text)
+	}
+}
+
+// The daemon can append and rotate after the history read, before the
+// first follow poll. Both the old tail and the new head must print once.
+func TestEventsRotationBeforeFirstFollowPoll(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.jsonl")
+	writeEventLog(t, log, [3]string{"alert_raised", "A", "history"})
+	follower := &eventLogFollower{path: log}
+	defer follower.close()
+	history, err := follower.readHistory(0)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("readHistory: %v %v", history, err)
+	}
+	writeEventLog(t, log, [3]string{"alert_cleared", "A", "old tail"})
+	if err := os.Rename(log, rotatedEventLogPath(log)); err != nil {
+		t.Fatal(err)
+	}
+	writeEventLog(t, log, [3]string{"alert_raised", "B", "new head"})
+	events, err := follower.readNewEvents()
+	if err != nil || len(events) != 2 || events[0]["description"] != "old tail" || events[1]["description"] != "new head" {
+		t.Fatalf("want old tail then new head, got %v (%v)", events, err)
+	}
+	events, err = follower.readNewEvents()
+	if err != nil || len(events) != 0 {
+		t.Fatalf("unexpected events on the next poll: %v (%v)", events, err)
 	}
 }
 
@@ -646,9 +721,11 @@ func TestEventsFollowAnEventThatIsBeingWritten(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "events.jsonl")
 	complete := fmt.Sprintf(`{"occurred_at_unix_seconds": %d, "event_kind": "alert_raised", "description": "Finished later."}`, time.Now().Unix())
 	os.WriteFile(log, []byte(complete[:20]), 0o644)
-	events, offsetBytes, err := readRotatedEvents(log, 0)
-	if err != nil || len(events) != 0 || offsetBytes != 0 {
-		t.Fatalf("readRotatedEvents: %v %d %v", events, offsetBytes, err)
+	follower := &eventLogFollower{path: log}
+	t.Cleanup(follower.close)
+	events, err := follower.readHistory(0)
+	if err != nil || len(events) != 0 || string(follower.partialLine) != complete[:20] {
+		t.Fatalf("readHistory: %v, partial line %q, error %v", events, follower.partialLine, err)
 	}
 
 	output := &synchronizedBuffer{}
@@ -656,13 +733,17 @@ func TestEventsFollowAnEventThatIsBeingWritten(t *testing.T) {
 	stop := make(chan struct{})
 	finished := make(chan int)
 	go func() {
-		finished <- followEvents(invocation, log, events, offsetBytes, eventsOptions{}, stop)
+		finished <- followEvents(invocation, follower, events, eventsOptions{}, stop)
 	}()
+	t.Cleanup(func() {
+		close(stop)
+		if code := <-finished; code != exitSuccess {
+			t.Errorf("exit code %d:\n%s", code, output.String())
+		}
+	})
 	waitForOutput(t, output, "Waiting for new events")
 	os.WriteFile(log, []byte(complete+"\n"), 0o644)
 	waitForOutput(t, output, "Finished later.")
-	close(stop)
-	<-finished
 }
 
 // --json prints an empty list when the event log does not exist yet.
@@ -761,7 +842,7 @@ func TestStartAndStopUseTheInstalledService(t *testing.T) {
 	d.listen(t)
 	r = d.run(t, "service", "install")
 	requireSuccess(t, r)
-	requireContains(t, r.stdout, "retro stopped the daemon that ran outside "+definition.managerName)
+	requireContains(t, r.stdout, "Stopped the standalone daemon so "+definition.managerName+" can start the service.")
 	if !slices.Contains(d.requests, "POST /v1/stop") || !manager.loaded {
 		t.Fatalf("requests %q, service commands %q", d.requests, manager.commands)
 	}
@@ -788,14 +869,14 @@ func TestAlertsSendTestPrintsEachDelivery(t *testing.T) {
 		t.Fatalf("exit code %d, want %d for a failed delivery:\n%s%s", r.exitCode, exitFailure, r.stdout, r.stderr)
 	}
 	requireContains(t, r.stdout,
-		"retrospectrumd sent 2 test messages. 1 of them could not be delivered.",
+		"Sent 1 of 2 test alerts.",
 		"notification", "delivered in 0.1 s",
 		"problems:", "  |/opt/page-me: the program exited with status 2")
-	if got := describeDeliveryChecks([]testDelivery{{RecipientKind: "desktop_notification"}, {RecipientKind: "program"}}); got != "the notifications appeared and the alert programs did what you expect" {
+	if got := describeDeliveryChecks([]testDelivery{{RecipientKind: "desktop_notification"}, {RecipientKind: "program"}}); got != "the notifications appeared and the alert programs ran as expected" {
 		t.Fatalf("describeDeliveryChecks = %q", got)
 	}
 	r = d.run(t, "alerts", "send-test", "dwn")
-	if r.exitCode != exitFailure || !strings.Contains(r.stderr, `retro: the test messages were not sent: unknown alert "dwn" (did you mean "down"?)`) {
+	if r.exitCode != exitFailure || !strings.Contains(r.stderr, `retro: couldn't send test alerts: unknown alert "dwn" (did you mean "down"?)`) {
 		t.Fatalf("unknown alert: %+v", r)
 	}
 }

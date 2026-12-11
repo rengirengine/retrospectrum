@@ -14,10 +14,10 @@ import (
 
 const workerUsage = `usage: retro worker
 
-This command serves the worker protocol (docs/PROTOCOL.md) on standard input
-and output. Each message consists of a 4-byte big-endian length followed by
-a JSON request or response. You need this command only for debugging,
-because retrospectrumd starts the worker itself.`
+Serve the worker protocol over standard input and output. Each message
+begins with a 4-byte big-endian length followed by a JSON request or
+response. The daemon starts its own worker. Run this command directly
+when debugging the protocol described in docs/PROTOCOL.md.`
 
 const versionUsage = "usage: retro version"
 

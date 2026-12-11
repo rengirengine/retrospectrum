@@ -33,31 +33,35 @@ defmodule Retrospectrumd.NotificationTest do
   end
 
   test "people get a title, a one-line text and a full text with units" do
-    assert Notification.title(notification()) == "packetloss raised for Internet.Cloudflare"
+    assert Notification.title(notification()) == "packetloss triggered on Internet.Cloudflare"
 
     assert Notification.short_text(notification()) ==
-             "Internet.Cloudflare (1.1.1.1) had a packet loss of 15% in the latest round."
+             "15% packet loss to 1.1.1.1."
 
     assert Notification.short_text(notification(transition: :cleared, loss_percent_history: [15.0, 0.0])) ==
-             "Internet.Cloudflare (1.1.1.1) had a packet loss of 0% in the latest round."
+             "0% packet loss to 1.1.1.1."
+
+    assert Notification.short_text(notification(loss_percent_history: [nil])) == "No packet loss reading for 1.1.1.1."
 
     assert Notification.short_text(notification(alert_type: "rtt")) ==
-             "Internet.Cloudflare (1.1.1.1) had a median round-trip time of 0.250 ms in the latest round."
+             "Median round-trip time to 1.1.1.1 was 0.250 ms."
 
     assert Notification.short_text(notification(alert_type: "rtt", median_milliseconds_history: [nil])) ==
-             "All pings to Internet.Cloudflare (1.1.1.1) were lost in the latest round. " <>
-               "Its median round-trip time is unknown."
+             "No round-trip time reading for 1.1.1.1."
+
+    no_replies = notification(alert_type: "rtt", median_milliseconds_history: [nil], loss_percent_history: [100.0])
+    assert Notification.short_text(no_replies) == "No replies from 1.1.1.1."
 
     assert Notification.event_description(notification()) ==
-             "The alert packetloss was raised. Internet.Cloudflare (1.1.1.1) had a packet loss of 15% in the latest round."
+             "packetloss triggered on Internet.Cloudflare. 15% packet loss to 1.1.1.1."
 
-    assert Notification.event_description(notification(transition: :matched, edge_triggered: false)) =~
-             "The pattern of the alert packetloss matched. "
+    assert Notification.event_description(notification(transition: :matched, edge_triggered: false)) ==
+             "packetloss matched on Internet.Cloudflare. 15% packet loss to 1.1.1.1."
 
     text = Notification.long_text(notification())
-    assert text =~ "The alert was raised, because its pattern matches the latest rounds.\n"
-    assert text =~ "Packet loss, oldest round first: 0%, 5%, unknown, 15%"
-    assert text =~ "Median round-trip time, oldest round first: 12.0 ms, 13.5 ms, unknown, 0.250 ms"
+    assert text =~ "Packet loss pattern: >0%,*12*,>0%\n" <> notification().pattern_explanation
+    assert text =~ "Recent rounds (oldest first)\nPacket loss: 0%, 5%, unknown, 15%"
+    assert text =~ "Median round-trip time: 12.0 ms, 13.5 ms, unknown, 0.250 ms"
     assert text =~ "Comment: loss twice within an hour"
     assert text =~ "Time: #{Clock.local_time(1_700_000_100)}"
     refute Notification.long_text(notification(comment: "")) =~ "Comment:"
@@ -67,62 +71,62 @@ defmodule Retrospectrumd.NotificationTest do
     gateway = notification(target_identifier: "Local.Gateway", host: "_gateway", probed_address: "192.168.1.1")
 
     assert Notification.short_text(gateway) ==
-             "Local.Gateway (_gateway, 192.168.1.1) had a packet loss of 15% in the latest round."
+             "15% packet loss to _gateway (192.168.1.1)."
 
-    assert Notification.long_text(gateway) =~ "Target: Local.Gateway (_gateway, 192.168.1.1)\n"
+    assert Notification.long_text(gateway) =~ "15% packet loss to _gateway (192.168.1.1)."
 
     # The address is unknown before the first round of the daemon.
-    assert Notification.short_text(%Notification{gateway | probed_address: nil}) =~ "Local.Gateway (_gateway) had"
+    assert Notification.short_text(%{gateway | probed_address: nil}) == "15% packet loss to _gateway."
 
     # Other targets keep their host alone, because the address rarely
     # differs from it in an interesting way.
-    assert Notification.short_text(notification(probed_address: "1.1.1.1")) =~ "Internet.Cloudflare (1.1.1.1) had"
+    assert Notification.short_text(notification(probed_address: "192.0.2.1")) == "15% packet loss to 1.1.1.1."
   end
 
   test "a cleared notification states how long the alert was active" do
     cleared = notification(transition: :cleared, active_since_unix_seconds: 1_700_000_100 - 4320)
 
     assert Notification.short_text(cleared) ==
-             "Internet.Cloudflare (1.1.1.1) had a packet loss of 15% in the latest round. " <>
-               "The alert was active for 1 h 12 min."
+             "15% packet loss to 1.1.1.1. Active for 1 h 12 min."
 
-    assert Notification.long_text(cleared) =~
-             "The alert was cleared, because its pattern no longer matches the latest rounds. " <>
-               "The alert was active for 1 h 12 min.\n"
+    assert Notification.long_text(cleared) =~ "Active for 1 h 12 min."
 
-    assert Notification.event_description(cleared) =~ "The alert was active for 1 h 12 min."
+    assert Notification.event_description(cleared) ==
+             "packetloss cleared on Internet.Cloudflare. 15% packet loss to 1.1.1.1. Active for 1 h 12 min."
 
     # Alerts restored from an older state file have an unknown start.
-    refute Notification.short_text(notification(transition: :cleared)) =~ "active for"
+    refute Notification.short_text(notification(transition: :cleared)) =~ "Active for"
   end
 
   test "the texts state that a reload removed the alert, or that the notification is a test" do
     removed = notification(transition: :cleared, removed_from_configuration: true)
 
     assert Notification.short_text(removed) ==
-             "The reloaded configuration no longer applies the alert to Internet.Cloudflare (1.1.1.1)."
+             "The configuration no longer uses this alert for 1.1.1.1."
 
-    assert Notification.long_text(removed) =~ "because the reloaded configuration no longer applies it"
+    assert Notification.long_text(removed) =~ "The configuration no longer uses this alert for 1.1.1.1."
 
-    test_notification = notification(test: true)
-    assert Notification.title(test_notification) == "Test of packetloss for Internet.Cloudflare"
+    test_notification = notification(test: true, loss_percent_history: [], median_milliseconds_history: [])
+    assert Notification.title(test_notification) == "Delivery test for packetloss on Internet.Cloudflare"
 
     assert Notification.short_text(test_notification) ==
-             "This notification tests the delivery of the alert packetloss for Internet.Cloudflare (1.1.1.1)."
+             "This test leaves alerts for 1.1.1.1 unchanged."
 
-    assert Notification.long_text(test_notification) =~ "This message tests the delivery of the alert."
+    assert Notification.long_text(test_notification) =~ "This test leaves alerts for 1.1.1.1 unchanged."
+    assert Notification.long_text(test_notification) =~ "No recent rounds."
 
     assert Notification.email_message(test_notification, "retrospectrum@laptop", "ops@example.org") =~
-             "Subject: [retrospectrum] Test of packetloss for Internet.Cloudflare\r\n"
+             "Subject: [retrospectrum] Delivery test for packetloss on Internet.Cloudflare\r\n"
   end
 
   test "a mail message has headers and CRLF line ends" do
     message = Notification.email_message(notification(), "retrospectrum@laptop", "ops@example.org")
 
     assert message =~
-             "From: retrospectrum <retrospectrum@laptop>\r\nTo: ops@example.org\r\nSubject: [retrospectrum] packetloss raised for Internet.Cloudflare\r\n"
+             "From: retrospectrum <retrospectrum@laptop>\r\nTo: ops@example.org\r\nSubject: [retrospectrum] packetloss triggered on Internet.Cloudflare\r\n"
 
     assert message =~ "Date: Tue, 14 Nov 2023 22:15:00 +0000\r\n"
+    assert message =~ "\r\n\r\n15% packet loss to 1.1.1.1.\r\n"
     assert String.ends_with?(message, "\r\n")
     refute message =~ ~r/[^\r]\n/
   end
@@ -224,7 +228,7 @@ defmodule Retrospectrumd.NotifierTest do
     recipient = %Recipient{recipient_kind: :email, email_address: "ops@example.org", program_path: ""}
     settings = %MailSettings{sender: "retrospectrum@test", sendmail_program: "/bin/true"}
 
-    assert {:error, "the daemon does not have a state directory" <> _} =
+    assert {:error, "sending mail requires a daemon state directory"} =
              Notifier.deliver_to(NotificationTest.notification(), recipient, settings)
   end
 
@@ -242,7 +246,7 @@ defmodule Retrospectrumd.NotifierTest do
              )
 
     assert System.monotonic_time(:millisecond) - started_at < 5_000
-    assert message =~ "did not finish within 500 ms and was killed together with the processes that it started"
+    assert message == "#{hanging} timed out after 500 ms"
 
     for os_pid <- started |> File.read!() |> String.split() do
       assert eventually(fn -> not process_alive?(os_pid) end), "process #{os_pid} still runs"
@@ -297,20 +301,28 @@ defmodule Retrospectrumd.NotifierTest do
       @unused_mail_settings,
       task_supervisor: task_supervisor,
       timeout_milliseconds: 300,
-      record_event: fn kind, description, details -> send(test, {:event, kind, description, details}) end
+      record_event: fn kind, description, details ->
+        send(test, {:event, self(), kind, description, details})
+
+        receive do
+          :event_recorded -> :ok
+        end
+      end
     )
 
-    assert length(Task.Supervisor.children(task_supervisor)) == 2
+    workers =
+      for _recipient <- 1..2 do
+        assert_receive {:event, worker, "notification_failed", description, %{alert_name: "packetloss"}}, 5_000
 
-    for _recipient <- 1..2 do
-      assert_receive {:event, "notification_failed", description, %{alert_name: "packetloss"}}, 5_000
+        assert description =~
+                 ~s(Couldn't send "packetloss triggered on Internet.Cloudflare" to the program )
 
-      assert description =~
-               ~s(The notification "packetloss raised for Internet.Cloudflare" could not be delivered to the program )
+        assert description =~ "#{hanging} timed out after 300 ms."
+        worker
+      end
 
-      assert description =~ "did not finish within 300 ms and was killed together with the processes that it started."
-    end
-
+    assert Enum.sort(Task.Supervisor.children(task_supervisor)) == Enum.sort(workers)
+    Enum.each(workers, &send(&1, :event_recorded))
     assert eventually(fn -> Task.Supervisor.children(task_supervisor) == [] end)
   end
 

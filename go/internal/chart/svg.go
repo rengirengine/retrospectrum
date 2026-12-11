@@ -93,7 +93,7 @@ func newSVGRenderer(writer io.Writer, series *storage.Series, options SVGOptions
 	renderer.marks = lostPingMarks(bucketIntoColumns(series, columnCount), series.PingsPerRound)
 	// The sentence about the smoke describes SmokePing's bands, which are
 	// drawn instead of the shades of the terminal chart.
-	smoke := "The gray bands around it are the spread of the pings of a round, darker near the median."
+	smoke := "The gray bands show the spread of ping times in each round. The darkest bands are closest to the median."
 	paragraphs := renderer.summary.captionParagraphs(smoke, renderer.marks, true, options.ProbeName, options.ProbeStepSeconds)
 	for index, sentences := range paragraphs {
 		if index > 0 {

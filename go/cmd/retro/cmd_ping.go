@@ -18,11 +18,11 @@ import (
 
 const pingUsage = `usage: retro ping [options] HOST...
 
-This command measures each HOST now, in the same way as a SmokePing round.
-It prints the packet loss together with the minimum, median, average,
-maximum and standard deviation of the round-trip times. The HOST _gateway is
-the router of the network that you are connected to. The exit status is 1
-when a HOST did not answer any ping or could not be measured.
+Measure one SmokePing-style round for each host. The results show packet
+loss and the minimum, median, average, maximum and standard deviation of
+round-trip times. Use _gateway to measure your current network's router.
+The command exits with status 1 if any host returns no replies or a
+measurement fails.
 
 options:
   --count N           pings per host (default 5)
@@ -85,7 +85,7 @@ func runPing(invocation *invocation, arguments []string) int {
 		return printUsageProblem(invocation, pingUsage, problem)
 	}
 	if !options.outputJSON {
-		fmt.Fprintf(invocation.stdout, "Measuring %s with %s, %s each, %g s apart...\n",
+		fmt.Fprintf(invocation.stdout, "Measuring %s with %s. Sending %s per host at intervals of %g s.\n",
 			plural(len(options.hosts), "host"), options.probeTypeName, plural(options.pingsPerHost, "ping"), options.secondsBetweenPings)
 	}
 	round, err := measureRound(request)
@@ -278,8 +278,8 @@ func printPingResults(invocation *invocation, notes []string, results []pingResu
 	if len(problems) > 0 {
 		fmt.Fprintf(invocation.stdout, "\nproblems:\n%s\n", strings.Join(problems, "\n"))
 	}
-	fmt.Fprintln(invocation.stdout, "\nAll times are in milliseconds. The median of an even number of round-trip times is the upper "+
-		"of the two middle values, as in SmokePing.")
+	fmt.Fprintln(invocation.stdout, "\nRound-trip times are in milliseconds. With an even number of replies, "+
+		"the median is the higher of the two middle times, as in SmokePing.")
 }
 
 func pingRow(result pingResult) []string {

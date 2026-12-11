@@ -15,18 +15,19 @@ import (
 const completionUsage = `usage: retro completion bash|zsh|fish
        retro completion targets [--config FILE]
 
-This command prints a script that completes the commands, the options, the
-probe types and the targets of retro. The scripts ask retro completion
-targets for the targets of the configuration each time they complete one.
+Generate shell completions for retro commands, options, probe types and
+targets. The script runs retro completion targets to find configured
+targets when you complete a target name.
 
-Load the completion in the current shell with the line for your shell:
+To enable completion in the current shell, run the matching command.
+
   bash:  eval "$(retro completion bash)"
   zsh:   eval "$(retro completion zsh)"
   fish:  retro completion fish | source
 
-Add the bash or zsh line to ~/.bashrc or ~/.zshrc to load the completion
-in every new shell. Write the fish script to
-~/.config/fish/completions/retro.fish if you use fish.`
+For future sessions, add the bash command to ~/.bashrc or the zsh command
+to ~/.zshrc. For fish, save the output of retro completion fish to
+~/.config/fish/completions/retro.fish.`
 
 // completionShells are the shells that `retro completion` writes scripts
 // for.

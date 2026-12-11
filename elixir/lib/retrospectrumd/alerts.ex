@@ -515,8 +515,7 @@ defmodule Retrospectrumd.Alerts do
       _restored_alert ->
         state.record_event.(
           "alert_cleared",
-          "The alert #{alert_name} was cleared for #{target_identifier}, " <>
-            "because the configuration no longer applies the alert to the target.",
+          "#{alert_name} cleared on #{target_identifier}. The configuration no longer uses this alert for this target.",
           %{
             target_identifier: target_identifier,
             alert_name: alert_name,
@@ -826,12 +825,12 @@ defmodule Retrospectrumd.Alerts do
   # delivery.
   defp record_test_delivery(test_plan, delivery, test_delivery) do
     recipient_description = Notifier.describe_recipient(delivery.recipient)
-    subject = "The test notification of the alert #{test_delivery.alert_name} for #{test_delivery.target_identifier}"
+    subject = "#{test_delivery.alert_name} test for #{test_delivery.target_identifier}"
 
     description =
       case test_delivery.error_message do
-        nil -> "#{subject} was delivered to #{recipient_description}."
-        message -> "#{subject} could not be delivered to #{recipient_description}: #{message}."
+        nil -> "Sent #{subject} to #{recipient_description}."
+        message -> "Couldn't send #{subject} to #{recipient_description}: #{message}."
       end
 
     test_plan.record_event.("alert_tested", description, Map.delete(test_delivery, :duration_milliseconds))

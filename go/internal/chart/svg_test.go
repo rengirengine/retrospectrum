@@ -114,10 +114,10 @@ func TestSVGChart(t *testing.T) {
 	}
 	caption := strings.Join(svgTexts(elements, "caption"), " ")
 	for _, want := range []string{
-		"It averaged 20.4 ms, with a standard deviation of 8.25 ms.",
-		"The gray bands around it are the spread of the pings of a round, darker near the median.",
-		"The line is green where the rounds did not lose pings.",
-		"The probe sends 10 FPing pings every 5 minutes. 11 of 12 rounds were measured.",
+		"The recorded medians averaged 20.4 ms, with a standard deviation of 8.25 ms.",
+		"The gray bands show the spread of ping times in each round. The darkest bands are closest to the median.",
+		"Green indicates zero loss.",
+		"The probe sends 10 FPing pings every 5 minutes. The chart has data for 11 of 12 rounds.",
 	} {
 		if !strings.Contains(caption, want) {
 			t.Errorf("caption lacks %q:\n%s", want, caption)

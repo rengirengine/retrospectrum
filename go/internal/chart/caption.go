@@ -82,27 +82,25 @@ func newWindowSummary(frame plotFrame) windowSummary {
 	return summary
 }
 
-// describeMedian returns the sentences about the line of medians, such as
-// "The line is the median round-trip time. It averaged 23.1 ms, with a
-// standard deviation of 3.20 ms. It ranged from 19.6 ms at 06:40 to
-// 33.9 ms at 21:40." It returns nothing when the window does not have a
-// median.
+// describeMedian describes the line and summarizes the recorded medians.
+// It returns nothing when the window does not have a median.
 func (summary windowSummary) describeMedian() []string {
+	const line = "The line represents the median round-trip time."
 	switch summary.rowsWithMedian {
 	case 0:
 		return nil
 	case 1:
-		sentence := fmt.Sprintf("It was %s at %s.",
+		sentence := fmt.Sprintf("The only recorded median was %s at %s.",
 			captionMilliseconds(summary.highestMedian.milliseconds), summary.describeMoment(summary.highestMedian.endTime))
-		return []string{"The line is the median round-trip time.", sentence}
+		return []string{line, sentence}
 	}
 	sentences := []string{
-		"The line is the median round-trip time.",
-		fmt.Sprintf("It averaged %s, with a standard deviation of %s.",
+		line,
+		fmt.Sprintf("The recorded medians averaged %s, with a standard deviation of %s.",
 			captionMilliseconds(summary.averageMedianMilliseconds), captionMilliseconds(summary.medianStandardDeviationMilliseconds)),
 	}
 	if summary.highestMedian.milliseconds > summary.lowestMedian.milliseconds {
-		sentence := fmt.Sprintf("It ranged from %s at %s to %s at %s.",
+		sentence := fmt.Sprintf("The minimum was %s at %s and the maximum was %s at %s.",
 			captionMilliseconds(summary.lowestMedian.milliseconds), summary.describeLowestMoment(),
 			captionMilliseconds(summary.highestMedian.milliseconds), summary.describeMoment(summary.highestMedian.endTime))
 		sentences = append(sentences, sentence)
@@ -143,23 +141,21 @@ func (summary windowSummary) describeMoment(moment time.Time) string {
 	return moment.Format("15:04 on Jan 2, 2006")
 }
 
-// describeLoss returns the sentence about the share of lost pings, such as
-// "1.0% of all pings were lost." It returns an empty string when the loss
-// is unknown.
+// describeLoss summarizes packet loss when it is known.
 func (summary windowSummary) describeLoss() string {
 	switch {
 	case math.IsNaN(summary.lossPercent):
 		return ""
 	case summary.lossPercent == 0:
-		return "All pings were answered."
+		return "Every ping received a reply."
 	case summary.lossPercent >= 100:
 		return "All pings were lost."
 	case summary.lossPercent < 0.05:
-		return "Less than 0.1% of all pings were lost."
+		return "Packet loss was less than 0.1%."
 	case summary.lossPercent > 99.95:
-		return "More than 99.9% of all pings were lost."
+		return "Packet loss was more than 99.9%."
 	}
-	return fmt.Sprintf("%.1f%% of all pings were lost.", summary.lossPercent)
+	return fmt.Sprintf("Packet loss was %.1f%%.", summary.lossPercent)
 }
 
 // rowNames returns the singular and the plural name of the rows of the
@@ -179,45 +175,37 @@ func (summary windowSummary) rowNames(probeStepSeconds int64) (string, string) {
 	return "period of " + captionDuration(rowSeconds), "periods of " + captionDuration(rowSeconds)
 }
 
-// describeRounds returns the sentence about the rows with data, such as
-// "All 288 rounds were measured." or "161 of 168 hours were measured."
+// describeRounds reports how many rounds or archive periods have data.
 func (summary windowSummary) describeRounds(probeStepSeconds int64) string {
 	singularName, pluralName := summary.rowNames(probeStepSeconds)
 	measured := summary.roundsWithData
 	total := summary.roundsInWindow
 	switch {
+	case total == 0:
+		return fmt.Sprintf("There are no %s in this window.", pluralName)
 	case total == 1 && measured == 1:
-		return "The " + singularName + " was measured."
+		return "The chart has data for this " + singularName + "."
 	case total == 1:
-		return "The " + singularName + " was not measured."
+		return "The chart has no data for this " + singularName + "."
 	case measured == total:
-		return fmt.Sprintf("All %d %s were measured.", total, pluralName)
-	case measured == 0:
-		return fmt.Sprintf("The %d %s were not measured.", total, pluralName)
-	case measured == 1:
-		return fmt.Sprintf("1 of %d %s was measured.", total, pluralName)
+		return fmt.Sprintf("The chart has data for all %d %s.", total, pluralName)
 	}
-	return fmt.Sprintf("%d of %d %s were measured.", measured, total, pluralName)
+	return fmt.Sprintf("The chart has data for %d of %d %s.", measured, total, pluralName)
 }
 
-// describeDataStart returns the sentence about the first round of a target
-// that retrospectrum started to measure in the window, such as
-// "retrospectrum started to measure this target at 16:20." It returns an
-// empty string when the measurements started before the window.
+// describeDataStart reports when measurements began for a new target.
+// It returns an empty string when the measurements started before the window.
 func (summary windowSummary) describeDataStart() string {
 	series := summary.frame.series
 	if series.RowsBeforeData() == 0 {
 		return ""
 	}
 	dataStart := time.Unix(series.DataStartUnixSeconds, 0).In(summary.frame.location)
-	return "retrospectrum started to measure this target at " + summary.describeMoment(dataStart) + "."
+	return "Measurements for this target began at " + summary.describeMoment(dataStart) + "."
 }
 
-// describeProbe returns the sentences about the probe and the rows with
-// data, such as "The probe sends 20 ICMP pings every 5 minutes. All 288
-// rounds were measured." The first sentence describes the probe as it is
-// configured now. It is left out if the name or the step of the probe is
-// not set.
+// describeProbe reports the current probe schedule and the rows with data.
+// It omits the schedule if the probe name or step is unknown.
 func (summary windowSummary) describeProbe(probeName string, probeStepSeconds int64) []string {
 	rounds := []string{summary.describeRounds(probeStepSeconds)}
 	if dataStart := summary.describeDataStart(); dataStart != "" {
@@ -338,14 +326,9 @@ func newLostPingMark(column columnData, pingsPerRound int) lostPingMark {
 	return mark
 }
 
-// describeLostPingMarks returns the sentences about the row of lost pings,
-// such as "Each digit below the times is the most pings that one round lost
-// near that time, out of 20." rowName is the singular name of the rows of
-// the series. The first sentence describes the digits as averages when the
-// rows are averages of several rounds. The sentences about plus signs
-// and crosses are left out when the marks do not contain them. The last two
-// sentences relate the colors of the line to the marks, for charts in
-// color.
+// describeLostPingMarks explains the loss counts, symbols and colors used
+// in the chart. rowName distinguishes individual rounds from archive periods
+// that contain averages.
 func describeLostPingMarks(marks []lostPingMark, pingsPerRound int, rowName string, inColor bool) []string {
 	var texts []string
 	for _, mark := range marks {
@@ -355,24 +338,26 @@ func describeLostPingMarks(marks []lostPingMark, pingsPerRound int, rowName stri
 	if allTexts == "" {
 		return nil
 	}
-	digitSentence := fmt.Sprintf(
-		"Each digit below the times is the most pings that one round lost near that time, out of %d.", pingsPerRound)
-	if rowName != "round" {
-		digitSentence = fmt.Sprintf("Each digit below the times is the average number of pings that a round lost "+
-			"in the worst %s near that time, rounded up, out of %d.", rowName, pingsPerRound)
+	var sentences []string
+	if rowName == "round" {
+		sentences = append(sentences, fmt.Sprintf(
+			"Each digit below the time axis shows the maximum number of pings lost in a single round near that time (out of %d).", pingsPerRound))
+	} else {
+		sentences = append(sentences,
+			fmt.Sprintf("For each %s, loss is the average number of pings lost per round (out of %d).", rowName, pingsPerRound),
+			"Each digit below the time axis shows the highest nearby average, rounded up.")
 	}
-	sentences := []string{digitSentence}
 	if strings.Contains(allTexts, "+") && pingsPerRound > 11 {
-		sentences = append(sentences, fmt.Sprintf("A plus sign means 10 to %d.", pingsPerRound-1))
+		sentences = append(sentences, fmt.Sprintf("A plus sign represents 10 to %d lost pings.", pingsPerRound-1))
 	} else if strings.Contains(allTexts, "+") {
-		sentences = append(sentences, "A plus sign means 10.")
+		sentences = append(sentences, "A plus sign represents 10 lost pings.")
 	}
 	if strings.Contains(allTexts, "×") {
-		sentences = append(sentences, "A cross means that a round lost all of its pings.")
+		sentences = append(sentences, fmt.Sprintf("A cross marks the maximum loss count (%d out of %d).", pingsPerRound, pingsPerRound))
 	}
 	if inColor {
-		sentences = append(sentences, "The line is green where the rounds did not lose pings.",
-			"It has the color of the digit below it where pings were lost.")
+		sentences = append(sentences, "Green indicates zero loss.",
+			"Where pings were lost, the line matches the color of the loss marker below it.")
 	}
 	return sentences
 }

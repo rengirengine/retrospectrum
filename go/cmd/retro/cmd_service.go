@@ -20,25 +20,20 @@ import (
 const serviceUsage = `usage: retro service install [--config FILE] [--metrics-address IP:PORT] [--dry-run]
        retro service uninstall [--dry-run]
 
-These commands register retrospectrumd with the service manager of the
-operating system. The service manager starts the daemon at login and
-restarts it when it stops unexpectedly. The install subcommand writes a
-LaunchAgent for launchd to ~/Library/LaunchAgents on macOS. It writes a user
-unit for systemd to ~/.config/systemd/user on Linux, or to
-$XDG_CONFIG_HOME/systemd/user when XDG_CONFIG_HOME is set. Other systems are
-not supported.
+Install or remove the login service for retrospectrumd on macOS or Linux.
+The service manager starts the daemon at login and restarts it after an
+unexpected exit. On macOS, install writes a launchd LaunchAgent to
+~/Library/LaunchAgents. On Linux, it writes a systemd user unit to
+$XDG_CONFIG_HOME/systemd/user or, by default, ~/.config/systemd/user.
 
-The service runs this retro program with the absolute path of the
-configuration file. It also receives PATH and the XDG, RETROSPECTRUMD and
-RETROSPECTRUM_NOTIFIER variables of this shell. The daemon then finds the
-same files and programs as your commands. Run install again after you move
-retro or change these variables.
+The service uses this copy of retro, the absolute path to the configuration
+file and the current shell's PATH, XDG, RETROSPECTRUMD and
+RETROSPECTRUM_NOTIFIER settings. Run retro service install again if you
+move retro or change those settings.
 
-The install subcommand checks the configuration before it changes anything.
-It stops a daemon that already runs outside the service manager, because
-the service cannot start a second daemon. Run either subcommand with
---dry-run to print the file and the commands of the service manager
-without changing anything.`
+Installation validates the configuration, then stops any daemon running
+outside the service manager before starting the service. Use --dry-run
+with either subcommand to preview the file changes and commands.`
 
 // serviceLabel is the name of the service in launchd and systemd.
 const serviceLabel = "org.retrospectrum"
@@ -123,8 +118,7 @@ func newServiceDefinition(installation serviceInstallation, daemonLogPath string
 	case "linux":
 		return newSystemdDefinition(installation, environment), nil
 	default:
-		return serviceDefinition{}, fmt.Errorf("retro service does not support %s, because it uses launchd on macOS and systemd on Linux "+
-			"(start the daemon with `retro start` from a script that runs at login)", installation.operatingSystem)
+		return serviceDefinition{}, fmt.Errorf("retro service does not support %s. To start the daemon at login, run `retro start` from a login script", installation.operatingSystem)
 	}
 }
 
@@ -295,7 +289,7 @@ func runServiceInstall(invocation *invocation, arguments []string) int {
 	}
 	_, err = loadConfiguration(invocation, configurationPath)
 	if err != nil {
-		fmt.Fprintf(invocation.stderr, "%v\nthe service was not installed (fix the configuration first)\n", err)
+		fmt.Fprintf(invocation.stderr, "%v\nFix these configuration errors before installing the service.\n", err)
 		return exitFailure
 	}
 	err = checkDaemonProgramExists(invocation.paths.DaemonProgram)
@@ -322,11 +316,9 @@ func runServiceInstall(invocation *invocation, arguments []string) int {
 		// from starting a second daemon.
 		err = stopDaemonAndWait(client, invocation.paths.DaemonSocket.Path)
 		if err != nil {
-			return printFailure(invocation, "cannot stop the daemon that runs outside %s, so that %s can run it: %v", definition.managerName,
-				definition.managerName, err)
+			return printFailure(invocation, "cannot stop the standalone daemon before handing control to %s: %v", definition.managerName, err)
 		}
-		fmt.Fprintf(invocation.stdout, "retro stopped the daemon that ran outside %s, so that %s can run it.\n", definition.managerName,
-			definition.managerName)
+		fmt.Fprintf(invocation.stdout, "Stopped the standalone daemon so %s can start the service.\n", definition.managerName)
 	}
 	if loaded {
 		err = runServiceCommands(definition.unloadCommands)
@@ -414,7 +406,7 @@ func runServiceUninstall(invocation *invocation, arguments []string) int {
 	_, err = os.Stat(definition.filePath)
 	fileExists := err == nil
 	if !loaded && !fileExists {
-		fmt.Fprintf(invocation.stdout, "The service is not installed, because %s does not exist.\n", definition.filePath)
+		fmt.Fprintf(invocation.stdout, "No service is installed at %s.\n", definition.filePath)
 		return exitSuccess
 	}
 	err = runServiceCommands(definition.unloadCommands)
@@ -433,11 +425,11 @@ func runServiceUninstall(invocation *invocation, arguments []string) int {
 		return printFailure(invocation, "%v", err)
 	}
 	if loaded {
-		fmt.Fprintf(invocation.stdout, "%s stopped the daemon. The service file %s was removed.\n", definition.managerName, definition.filePath)
+		fmt.Fprintf(invocation.stdout, "%s stopped the daemon. Removed the service file %s.\n", definition.managerName, definition.filePath)
 	} else {
-		fmt.Fprintf(invocation.stdout, "The service file %s was removed. %s did not run the service.\n", definition.filePath, definition.managerName)
+		fmt.Fprintf(invocation.stdout, "Removed the service file %s. The service was already stopped in %s.\n", definition.filePath, definition.managerName)
 	}
-	fmt.Fprintln(invocation.stdout, "Run `retro start` to start the daemon by hand.")
+	fmt.Fprintln(invocation.stdout, "Run `retro start` to start the daemon manually.")
 	return exitSuccess
 }
 
@@ -445,17 +437,17 @@ func runServiceUninstall(invocation *invocation, arguments []string) int {
 // is "write" or "remove". commands are the commands that would run after
 // the file action.
 func printServiceDryRun(invocation *invocation, definition serviceDefinition, fileAction string, commands [][]string) {
-	fmt.Fprintf(invocation.stdout, "retro would first stop the service if %s runs it:\n", definition.managerName)
+	fmt.Fprintf(invocation.stdout, "If the service is running, retro would ask %s to stop it with the following commands.\n", definition.managerName)
 	for _, command := range definition.unloadCommands {
 		fmt.Fprintf(invocation.stdout, "  %s\n", strings.Join(command, " "))
 	}
 	if fileAction == "write" {
-		fmt.Fprintf(invocation.stdout, "It would write %s with this content:\n\n%s\n", definition.filePath, definition.fileContent)
+		fmt.Fprintf(invocation.stdout, "It would write the following service definition to %s.\n\n%s\n", definition.filePath, definition.fileContent)
 	} else {
 		fmt.Fprintf(invocation.stdout, "It would remove %s.\n", definition.filePath)
 	}
 	if len(commands) > 0 {
-		fmt.Fprintln(invocation.stdout, "Then it would run these commands:")
+		fmt.Fprintln(invocation.stdout, "It would then run the following commands.")
 		for _, command := range commands {
 			fmt.Fprintf(invocation.stdout, "  %s\n", strings.Join(command, " "))
 		}

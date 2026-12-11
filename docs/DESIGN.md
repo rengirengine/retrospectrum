@@ -1,7 +1,18 @@
 # retrospectrum design
 
-Read the [README](../README.md) first for the features and the usage of
-retrospectrum.
+## Explicitness
+
+* Quantities are written with their units, both in time windows such as
+  `--last 90m` and in JSON field names such as
+  `median_round_trip_time_milliseconds`. Numbers without units are easy
+  to misread.
+* Resolved settings, paths, socket kinds and errors are printed by the
+  commands and returned by the API, so that you do not have to guess what
+  the tool does.
+* Error messages contain what failed and where. The message also
+  contains the fix when it is known. Typos are reported as errors or as
+  warnings, usually with a suggestion such as
+  `unknown command "confg" (did you mean "config"?)`.
 
 ## Responsibilities
 
@@ -15,53 +26,54 @@ retrospectrum.
 * The daemon never measures anything itself. It starts `retro worker` as
   an Erlang port and sends requests to it. Therefore, all measurements and
   stored numbers are computed by the same Go code as in the CLI.
-* The daemon communicates with the Go worker through the protocol in
-  [PROTOCOL.md](PROTOCOL.md).
-* Users (or scripts) communicate with the daemon through the API in
-  [API.md](API.md).
+
+The [style guide](STYLE.md) contains the rules for writing the code.
+Each construct has a single accepted form under these rules, with names
+written in full.
 
 ## Architecture
 
-```
-                         ┌──────────────────────── retrospectrumd (Elixir/OTP) ───┐
- retro ───────────────── │ Api (HTTP/JSON on a Unix socket, /metrics also on TCP) │
- (Go CLI): ping, show,   │ ProbeRunner per probe   Alerts   Events   Notifier     │
-   report, export,       │            │ Worker (Port, restarts on crash)          │
-   config, ... (read     └────────────┼───────────────────────────────────────────┘
-   data files directly)               │ length-prefixed JSON on stdin/stdout
-                         ┌────────────┴─ retro worker (Go) ───────────────────────┐
-                         │ configuration.load  probe.run_round                    │
-                         │ storage.record_round  alerts.evaluate  ...             │
-                         └────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    cli["retro"]
+    daemon["retrospectrumd"]
+    worker["retro worker"]
+    files["Target data files"]
+    cli -->|"Local HTTP API"| daemon
+    daemon -->|"Worker protocol"| worker
+    worker -->|"Record rounds"| files
+    cli -->|"Read history"| files
 ```
 
-```
-go/cmd/retro              the CLI, which also runs as the worker
-go/internal/config        the SmokePing configuration language, with defaults and the origin of each value
-go/internal/probe         ICMP (native), FPing (external), TCP, DNS and HTTP probes
-go/internal/icmp          echo packets and the ICMP sockets of each operating system
-go/internal/measure       the values stored for a round (rrdupdate_string semantics)
-go/internal/rrd           round-robin database with rrdtool semantics, and rrdtool XML
-go/internal/nanstats      NaN-aware statistics, in which NaN is a lost ping or a gap
-go/internal/alertpattern  alert patterns, matched and explained in plain English
-go/internal/chart         terminal smoke charts and SVG export
-go/internal/storage       the data files of the targets
-go/internal/paths         file locations (XDG) and the reason for each
-go/internal/textfmt       text formatting for the terminal, such as tables and units
-go/internal/suggest       "did you mean ...?" suggestions, identical in all commands
-go/internal/jsonnumber    conversion between NaN in Go and null in JSON
-go/internal/worker        the worker protocol (docs/PROTOCOL.md)
-elixir/                   retrospectrumd (OTP application without Hex dependencies)
-```
+See [The local API](API.md) for the requests of the CLI and
+[The worker protocol](PROTOCOL.md) for the operations of the worker.
+
+| Source directory | What it contains |
+|---|---|
+| `go/cmd/retro` | the CLI, which also runs as the worker |
+| `go/internal/config` | the SmokePing configuration language, with defaults and the origin of each value |
+| `go/internal/probe` | ICMP (native), FPing (external), TCP, DNS and HTTP probes |
+| `go/internal/icmp` | echo packets and the ICMP sockets of each operating system |
+| `go/internal/measure` | the values stored for a round (rrdupdate_string semantics) |
+| `go/internal/rrd` | round-robin database with rrdtool semantics, and rrdtool XML |
+| `go/internal/nanstats` | NaN-aware statistics, in which NaN is a lost ping or a gap |
+| `go/internal/alertpattern` | alert patterns, matched and explained in plain English |
+| `go/internal/chart` | terminal smoke charts and SVG export |
+| `go/internal/storage` | the data files of the targets |
+| `go/internal/paths` | file locations (XDG) and the reason for each |
+| `go/internal/textfmt` | text formatting for the terminal, such as tables and units |
+| `go/internal/suggest` | "did you mean ...?" suggestions, identical in all commands |
+| `go/internal/jsonnumber` | conversion between NaN in Go and null in JSON |
+| `go/internal/worker` | the worker protocol |
+| `elixir/` | retrospectrumd (OTP application without Hex dependencies) |
 
 ## The first round
 
 The rounds of a probe start at a fixed offset within each step, as in
 SmokePing. However, the daemon starts the first round immediately when
-none of the probe's targets has a data file. Thus, users can read the
-results with `retro status` within a minute of the first `retro start`.
-Probes with existing data files wait for their offset, so that a restart
-or a reload does not add a round between the planned ones. The data file
+none of the probe's targets has a data file. Probes with existing data
+files wait for their offset, so that a restart or a reload does not add
+a round between the planned ones. The data file
 of a target starts at the last step boundary before its first round. For
 this reason, the first round is stored in its step under the rules of
 rrdtool, wherever it falls in the step.
@@ -92,8 +104,10 @@ runtime's monotonic clock.
 The daemon records the `computer_woke` event after a sleep. It then
 schedules the next round of each probe from the current time. Rounds that
 are not used for alerts are recorded as `round_not_used_for_alerts`
-events. The reasons for these steps are explained in the
-[README](../README.md#new-features-for-laptops).
+events. The daemon empties the alert histories after waking, so that
+patterns are never matched against rounds from both sides of the sleep.
+Rounds measured in the first 60 s after waking are not used for alerts
+either, because the network is often unavailable at that time.
 
 The sleep watch notices a wake only at its next reading, up to 5 seconds
 after the wake. A round can start in that time, or it can run while the
@@ -112,8 +126,9 @@ sleep as a `rounds_skipped` event.
 
 `_gateway` is not a DNS name. The probe reads the gateway of the default
 route before each round. It reads it from /proc/net/route on Linux, and
-from the output of `netstat -r -n -f inet` on macOS and the BSDs. The
-probe selects the route that the kernel uses when there are several
+from the output of `netstat -r -n -f inet` on macOS and the BSDs. This
+command prints the IPv4 routing table with numeric addresses. The probe
+selects the route that the kernel uses when there are several
 default routes. The Linux kernel uses the route with the lowest metric.
 The other systems use the first default route in the output of netstat.
 
@@ -182,10 +197,8 @@ previous configuration.
 
 ## Logs
 
-The daemon writes its events to `events.jsonl` in the state directory,
-one JSON object per line. The daemon renames the file to
-`events.jsonl.1` and starts a new file when the file reaches 4 MiB. The
-daemon logs the error once when the file cannot be written, for example
+The daemon keeps an [event log](API.md#events) in the state directory.
+The daemon logs the error once when the file cannot be written, for example
 because the disk is full. It then counts the events that it could not
 write. It writes an `events_not_written` event with that count before the
 next event that it can write. A crash of the event log would restart the
@@ -197,7 +210,8 @@ daemon as its standard output and standard error. The daemon rotates the
 log in the way of logrotate's copytruncate option, because it cannot
 reopen its standard output under a new name. It copies the log to
 `retrospectrumd.log.1` when the log reaches 4 MiB and truncates the
-original afterward.
+original afterward. The daemon that systemd starts writes its log to the
+journal instead.
 
 ## Storage semantics
 
@@ -219,3 +233,5 @@ Each data file is little-endian and contains two copies of the header,
 each with a CRC. The two copies are written alternately. The database
 remains readable after a torn write, because such a write can damage only
 one copy.
+
+[Documentation](README.md)

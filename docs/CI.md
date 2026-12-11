@@ -1,7 +1,8 @@
 # Continuous integration
 
-The pipeline in [.gitlab-ci.yml](../.gitlab-ci.yml) runs the tests on Linux after each push. GitHub Actions runs the macOS and BSD jobs in a mirror of the
-repository, at
+The pipeline in [.gitlab-ci.yml](../.gitlab-ci.yml) runs the tests on Linux
+after each push. GitHub Actions runs the macOS and BSD jobs in a mirror
+of the repository, at
 [github.com/rengirengine/retrospectrum](https://github.com/rengirengine/retrospectrum).
 These jobs report their results to GitLab. GitLab lists them in the
 pipeline of the commit.
@@ -11,19 +12,18 @@ to the mirror directly.
 
 ## Push triggers
 
-| Platform | Where | What runs |
-|---|---|---|
-| Linux amd64 | GitLab runner `saas-linux-small-amd64` | `make test`, `make e2e` |
-| Linux arm64 | GitLab runner `saas-linux-small-arm64` | `make test`, `make e2e` |
-| Linux amd64 | GitLab runner `saas-linux-small-amd64` | the formatting checks and the rest of `make all-tests` |
-| macOS arm64 | GitHub runner `macos-15` | `make test`, `make e2e` |
-| macOS amd64 | GitHub runner `macos-15-intel` | `make test`, `make e2e` |
-| FreeBSD, OpenBSD, NetBSD amd64 | virtual machine on the GitHub runner `ubuntu-24.04` | `make test`, `make e2e` |
+The test jobs for a push to a branch run `make test` and `make e2e` on its platform.
 
-The job `checks` runs once, because its results do not depend on the
-platform. It consists of gofmt, `mix format`,
-`mix compile --warnings-as-errors`, `make test-race`, `make fuzz` (5
-seconds for each target) and `make cross`.
+| Platform | Where the tests run |
+|---|---|
+| Linux amd64 and arm64 | GitLab runners `saas-linux-small-amd64` and `saas-linux-small-arm64` |
+| macOS arm64 and amd64 | GitHub runners `macos-15` and `macos-15-intel`, respectively |
+| FreeBSD, OpenBSD and NetBSD amd64 | virtual machines on the GitHub runner `ubuntu-24.04` |
+
+A separate job, `checks`, runs once on Linux amd64. It checks
+[formatting and compiler warnings](CONTRIBUTING.md#before-a-change),
+then runs `make test-race`, `make fuzz FUZZTIME=5s` and `make cross`.
+See [Tests](CONTRIBUTING.md#tests) for what each target checks.
 
 The Linux jobs run in the official Elixir image `elixir:1.19-otp-28`. It
 contains Erlang/OTP 28 and Elixir 1.19, like the release archives for
@@ -87,11 +87,10 @@ You set up the mirror once.
 
 ## BSD on arm64
 
-GitHub does not provide BSD runners either. Therefore, the BSD tests run
-in virtual machines from [vmactions](https://github.com/vmactions). These
-machines use QEMU. The runs take minutes on amd64, because QEMU uses
-hardware virtualization there. They take hours on arm64, because QEMU
-emulates the processor there. Timing-sensitive tests also fail more
+The BSD tests run in [vmactions](https://github.com/vmactions) virtual
+machines. The runs take minutes on amd64, where QEMU uses hardware
+virtualization. They take hours on arm64, where QEMU emulates the
+processor. Timing-sensitive tests also fail more
 often on these machines. For this reason, the BSD tests run on arm64
 only when you request it.
 
@@ -99,8 +98,8 @@ Most problems should already appear on amd64, because the BSD-specific
 code, such as the raw socket fallback and the Makefile, does not depend on
 the architecture.
 
-Request a run on arm64 with `[bsd]` in the message of a commit in the
-push.
+Commit the staged changes with `[bsd]` in the message to request the
+arm64 jobs on the next push.
 
 ```sh
 git commit -m "icmp: fix the raw socket fallback [bsd]"
@@ -119,12 +118,8 @@ them. The script installs Go, Erlang, Elixir and bash. Then it runs the
 tests with the system's own make, so that incompatibilities of the
 Makefile with BSD make are detected.
 
-The script installs these tools from the packages of the system on
-OpenBSD and NetBSD. The default Erlang package of FreeBSD is OTP 26.
-However, the daemon requires OTP 27 or newer for `:json`. Therefore, the
-script installs `erlang-runtime28` and the official precompiled Elixir
-for OTP 28 on FreeBSD. It does not use the `elixir` package, because
-that package depends on the default Erlang.
+See [Building from source](INSTALL.md#building-from-source) for the
+build tools on each system.
 
 ## ICMP
 
@@ -152,10 +147,8 @@ macOS runners, as of December 8, 2026.
 
 ## Releases
 
-The GitLab pipeline of a tag such as `v0.9.0` builds the Linux archives.
-The release workflow in the mirror builds the macOS and BSD archives. All
-jobs upload their archives to the package registry of the GitLab
-project. You can check them there. Then you publish the release with the
-manual job `release`. The release workflow starts this job itself for
-alpha tags, such as `v0.1.0-alpha.1`. See [RELEASE.md](RELEASE.md) for the
-details.
+A tag starts the archive jobs. See [Releases](RELEASE.md) for the
+build machines, the package registry and the job that publishes the
+archives.
+
+[Documentation](README.md)

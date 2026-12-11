@@ -114,8 +114,8 @@ defmodule Retrospectrumd.DaemonLogTest do
     path = Path.join(dir, "retrospectrumd.log")
     File.write!(path, String.duplicate("x", 2_000))
     start_supervised!({DaemonLog, path: path, name: nil, maximum_bytes: 1_000, check_interval_milliseconds: 20})
-    assert wait_until(fn -> File.exists?(DaemonLog.rotated_path(path)) end)
-    assert File.stat!(path).size < 1_000
+    assert wait_until(fn -> File.stat!(path).size == 0 end)
+    assert File.read!(DaemonLog.rotated_path(path)) == String.duplicate("x", 2_000)
   end
 
   test "a missing log is reported instead of crashing", %{tmp_dir: dir} do
@@ -538,8 +538,7 @@ defmodule Retrospectrumd.AlertsTest do
     assert notification.transition == :raised and notification.loss_percent_history == [0.0, 20.0]
     assert recipients == [@desktop_recipient, @oncall_recipient]
 
-    assert_receive {:event, "alert_raised",
-                    "The alert anyloss was raised. A (a.example) had a packet loss of 20% in the latest round.",
+    assert_receive {:event, "alert_raised", "anyloss triggered on A. 20% packet loss to a.example.",
                     %{recipient_count: 2, recipients: ["notification", "oncall@example.org"]}}
 
     assert active_alert_names(alerts) == %{"A" => ["anyloss"]}
@@ -619,7 +618,7 @@ defmodule Retrospectrumd.AlertsTest do
                       recipients: ["notification", "oncall@example.org"]
                     }}
 
-    assert description =~ "The reloaded configuration no longer applies the alert to A (a.example)."
+    assert description =~ "anyloss cleared on A. The configuration no longer uses this alert for a.example."
 
     # The recipients of the previous configuration receive the notification,
     # so that alert programs that track raised alerts receive 0.
@@ -694,12 +693,12 @@ defmodule Retrospectrumd.AlertsTest do
       assert_receive {:tested, _, @oncall_recipient, _}
 
       assert_receive {:event, "alert_tested", delivered, %{recipient: "notification", succeeded: true}}
-      assert delivered == "The test notification of the alert anyloss for A was delivered to the desktop."
+      assert delivered == "Sent anyloss test for A to the desktop."
 
       assert_receive {:event, "alert_tested", failed, %{recipient: "oncall@example.org", succeeded: false}}
 
       assert failed ==
-               "The test notification of the alert anyloss for A could not be delivered to oncall@example.org: " <>
+               "Couldn't send anyloss test for A to oncall@example.org: " <>
                  "/usr/sbin/sendmail exited with status 1."
 
       assert {:ok, [_desktop, _email]} = Alerts.test("anyloss", alerts)
@@ -932,10 +931,8 @@ defmodule Retrospectrumd.ProbeRunnerTest do
     :ok
   end
 
-  defp start_runner(step, execute_round, measured_before \\ true) do
-    test = self()
-
-    probe = %Probe{
+  defp probe(step, measured_before) do
+    %Probe{
       probe_name: "Fast",
       probe_type: "TCPPing",
       step_seconds: step,
@@ -944,10 +941,14 @@ defmodule Retrospectrumd.ProbeRunnerTest do
       target_identifiers: ["A"],
       measured_before: measured_before
     }
+  end
+
+  defp start_runner(step, execute_round, measured_before \\ true) do
+    test = self()
 
     start_supervised!(
       {ProbeRunner,
-       probe: probe,
+       probe: probe(step, measured_before),
        execute_round: execute_round,
        on_round: fn outcome, in_grace -> send(test, {:round, outcome, in_grace}) end,
        on_failed_round: fn probe -> send(test, {:failed_round, probe.probe_name}) end,
@@ -1026,9 +1027,19 @@ defmodule Retrospectrumd.ProbeRunnerTest do
   end
 
   test "a probe that was measured before waits for its offset in the step" do
-    test = self()
-    start_runner(300, fn _probe -> send(test, :started) end)
-    refute_receive :started, 1_500
+    # Inspect the first plan before the runner can process its timer. A
+    # round is due immediately if the clock is already on the boundary.
+    for {offset, seconds} <- [{"0%", 0}, {"50%", 150}] do
+      probe = %{probe(300, true) | offset: offset}
+      earliest = Retrospectrumd.Clock.now_unix_seconds()
+      {:ok, state} = ProbeRunner.init(probe: probe)
+      Process.cancel_timer(state.timer_reference)
+      latest = Retrospectrumd.Clock.now_unix_seconds()
+
+      assert rem(state.planned_unix_seconds, 300) == seconds
+      assert state.planned_unix_seconds >= earliest
+      assert state.planned_unix_seconds < latest + 300
+    end
   end
 
   test "a failed round is recorded and the next round still comes" do
@@ -1039,6 +1050,7 @@ defmodule Retrospectrumd.ProbeRunnerTest do
       {:error, "no route to host"}
     end)
 
+    assert_receive :attempt, 2_500
     assert_receive {:event, "round_failed", description}, 2_500
     assert description =~ "no route to host"
     assert description =~ "The alert histories of its targets start over"

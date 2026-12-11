@@ -31,20 +31,20 @@ func TestCaptionDescribesTheMedians(t *testing.T) {
 	// of 33 ms. The first of each ends at 22:18 and at 23:03.
 	summary := newWindowSummary(newPlotFrame(syntheticSeries(), time.UTC, 4))
 	want := []string{
-		"The line is the median round-trip time.",
-		"It averaged 20.4 ms, with a standard deviation of 8.25 ms.",
-		"It ranged from 15.0 ms at 22:18 to 33.0 ms at 23:03.",
+		"The line represents the median round-trip time.",
+		"The recorded medians averaged 20.4 ms, with a standard deviation of 8.25 ms.",
+		"The minimum was 15.0 ms at 22:18 and the maximum was 33.0 ms at 23:03.",
 	}
 	if got := plainSentences(summary.describeMedian()); !slices.Equal(got, want) {
 		t.Errorf("describeMedian() = %q, want %q", got, want)
 	}
 	// The medians of a uniform series do not range.
 	summary = newWindowSummary(newPlotFrame(uniformSeries(12, 300), time.UTC, 4))
-	if got := plainSentences(summary.describeMedian()); len(got) != 2 || got[1] != "It averaged 10.0 ms, with a standard deviation of 0.000 ms." {
+	if got := plainSentences(summary.describeMedian()); len(got) != 2 || got[1] != "The recorded medians averaged 10.0 ms, with a standard deviation of 0.000 ms." {
 		t.Errorf("describeMedian() of equal medians = %q", got)
 	}
 	summary = newWindowSummary(newPlotFrame(uniformSeries(1, 300), time.UTC, 4))
-	if got := plainSentences(summary.describeMedian()); !slices.Equal(got, []string{"The line is the median round-trip time.", "It was 10.0 ms at 22:18."}) {
+	if got := plainSentences(summary.describeMedian()); !slices.Equal(got, []string{"The line represents the median round-trip time.", "The only recorded median was 10.0 ms at 22:18."}) {
 		t.Errorf("describeMedian() of one round = %q", got)
 	}
 	summary = windowSummary{}
@@ -85,10 +85,10 @@ func TestDescribeLoss(t *testing.T) {
 		want        string
 	}{
 		{lossPercent: math.NaN(), want: ""},
-		{lossPercent: 0, want: "All pings were answered."},
-		{lossPercent: 0.04, want: "Less than 0.1% of all pings were lost."},
-		{lossPercent: 2.06, want: "2.1% of all pings were lost."},
-		{lossPercent: 99.97, want: "More than 99.9% of all pings were lost."},
+		{lossPercent: 0, want: "Every ping received a reply."},
+		{lossPercent: 0.04, want: "Packet loss was less than 0.1%."},
+		{lossPercent: 2.06, want: "Packet loss was 2.1%."},
+		{lossPercent: 99.97, want: "Packet loss was more than 99.9%."},
 		{lossPercent: 100, want: "All pings were lost."},
 	} {
 		if got := (windowSummary{lossPercent: c.lossPercent}).describeLoss(); got != c.want {
@@ -104,9 +104,9 @@ func TestDescribeProbe(t *testing.T) {
 		probeStepSeconds int64
 		want             []string
 	}{
-		{probeName: "FPing", probeStepSeconds: 300, want: []string{"The probe sends 10 FPing pings every 5 minutes.", "11 of 12 rounds were measured."}},
-		{probeName: "", probeStepSeconds: 300, want: []string{"11 of 12 rounds were measured."}},
-		{probeName: "FPing", probeStepSeconds: 0, want: []string{"11 of 12 rounds were measured."}},
+		{probeName: "FPing", probeStepSeconds: 300, want: []string{"The probe sends 10 FPing pings every 5 minutes.", "The chart has data for 11 of 12 rounds."}},
+		{probeName: "", probeStepSeconds: 300, want: []string{"The chart has data for 11 of 12 rounds."}},
+		{probeName: "FPing", probeStepSeconds: 0, want: []string{"The chart has data for 11 of 12 rounds."}},
 	} {
 		if got := plainSentences(summary.describeProbe(c.probeName, c.probeStepSeconds)); !slices.Equal(got, c.want) {
 			t.Errorf("describeProbe(%q, %d) = %q, want %q", c.probeName, c.probeStepSeconds, got, c.want)
@@ -124,16 +124,17 @@ func TestDescribeRounds(t *testing.T) {
 		probeStepSeconds int64
 		want             string
 	}{
-		{summary: summaryOfRows(300, 161, 168), probeStepSeconds: 300, want: "161 of 168 rounds were measured."},
-		{summary: summaryOfRows(3600, 161, 168), probeStepSeconds: 300, want: "161 of 168 hours were measured."},
-		{summary: summaryOfRows(43200, 161, 168), probeStepSeconds: 300, want: "161 of 168 periods of 12 hours were measured."},
-		{summary: summaryOfRows(86400, 161, 168), probeStepSeconds: 300, want: "161 of 168 days were measured."},
-		{summary: summaryOfRows(3600, 161, 168), probeStepSeconds: 0, want: "161 of 168 rounds were measured."},
-		{summary: summaryOfRows(300, 168, 168), probeStepSeconds: 300, want: "All 168 rounds were measured."},
-		{summary: summaryOfRows(43200, 0, 2), probeStepSeconds: 300, want: "The 2 periods of 12 hours were not measured."},
-		{summary: summaryOfRows(300, 1, 1), probeStepSeconds: 300, want: "The round was measured."},
-		{summary: summaryOfRows(300, 1, 36), probeStepSeconds: 300, want: "1 of 36 rounds was measured."},
-		{summary: summaryOfRows(43200, 0, 1), probeStepSeconds: 300, want: "The period of 12 hours was not measured."},
+		{summary: summaryOfRows(300, 161, 168), probeStepSeconds: 300, want: "The chart has data for 161 of 168 rounds."},
+		{summary: summaryOfRows(3600, 161, 168), probeStepSeconds: 300, want: "The chart has data for 161 of 168 hours."},
+		{summary: summaryOfRows(43200, 161, 168), probeStepSeconds: 300, want: "The chart has data for 161 of 168 periods of 12 hours."},
+		{summary: summaryOfRows(86400, 161, 168), probeStepSeconds: 300, want: "The chart has data for 161 of 168 days."},
+		{summary: summaryOfRows(3600, 161, 168), probeStepSeconds: 0, want: "The chart has data for 161 of 168 rounds."},
+		{summary: summaryOfRows(300, 168, 168), probeStepSeconds: 300, want: "The chart has data for all 168 rounds."},
+		{summary: summaryOfRows(43200, 0, 2), probeStepSeconds: 300, want: "The chart has data for 0 of 2 periods of 12 hours."},
+		{summary: summaryOfRows(300, 1, 1), probeStepSeconds: 300, want: "The chart has data for this round."},
+		{summary: summaryOfRows(300, 1, 36), probeStepSeconds: 300, want: "The chart has data for 1 of 36 rounds."},
+		{summary: summaryOfRows(43200, 0, 1), probeStepSeconds: 300, want: "The chart has no data for this period of 12 hours."},
+		{summary: summaryOfRows(300, 0, 0), probeStepSeconds: 300, want: "There are no rounds in this window."},
 	} {
 		if got := plainSentences([]string{c.summary.describeRounds(c.probeStepSeconds)})[0]; got != c.want {
 			t.Errorf("describeRounds(%d) of %d-second rows = %q, want %q",
@@ -203,7 +204,7 @@ func TestDescribeLostPingMarks(t *testing.T) {
 		}
 		return marks
 	}
-	digits := "Each digit below the times is the most pings that one round lost near that time, out of 20."
+	digits := "Each digit below the time axis shows the maximum number of pings lost in a single round near that time (out of 20)."
 	for _, c := range []struct {
 		marks         []lostPingMark
 		pingsPerRound int
@@ -220,10 +221,10 @@ func TestDescribeLostPingMarks(t *testing.T) {
 			inColor:       true,
 			want: []string{
 				digits,
-				"A plus sign means 10 to 19.",
-				"A cross means that a round lost all of its pings.",
-				"The line is green where the rounds did not lose pings.",
-				"It has the color of the digit below it where pings were lost.",
+				"A plus sign represents 10 to 19 lost pings.",
+				"A cross marks the maximum loss count (20 out of 20).",
+				"Green indicates zero loss.",
+				"Where pings were lost, the line matches the color of the loss marker below it.",
 			},
 		},
 		{
@@ -231,8 +232,8 @@ func TestDescribeLostPingMarks(t *testing.T) {
 			pingsPerRound: 11,
 			rowName:       "round",
 			want: []string{
-				"Each digit below the times is the most pings that one round lost near that time, out of 11.",
-				"A plus sign means 10.",
+				"Each digit below the time axis shows the maximum number of pings lost in a single round near that time (out of 11).",
+				"A plus sign represents 10 lost pings.",
 			},
 		},
 		{
@@ -240,7 +241,8 @@ func TestDescribeLostPingMarks(t *testing.T) {
 			pingsPerRound: 20,
 			rowName:       "hour",
 			want: []string{
-				"Each digit below the times is the average number of pings that a round lost in the worst hour near that time, rounded up, out of 20.",
+				"For each hour, loss is the average number of pings lost per round (out of 20).",
+				"Each digit below the time axis shows the highest nearby average, rounded up.",
 			},
 		},
 	} {
@@ -251,7 +253,7 @@ func TestDescribeLostPingMarks(t *testing.T) {
 }
 
 func TestNumberPatternFindsNumbersWithTheirUnits(t *testing.T) {
-	got := numberPattern.FindAllString("It ranged from 19.6 ms at 09:35. 1.0% of all pings were lost, out of 20.", -1)
+	got := numberPattern.FindAllString("The minimum was 19.6 ms at 09:35. Packet loss was 1.0% across 20 rounds.", -1)
 	want := []string{"19.6 ms", "09:35", "1.0%", "20"}
 	if !slices.Equal(got, want) {
 		t.Errorf("numbers %q, want %q", got, want)
@@ -268,7 +270,7 @@ func TestDescribeDataStart(t *testing.T) {
 	}
 	series.DataStartUnixSeconds = series.RowEndUnixSeconds[2]
 	got := newWindowSummary(newPlotFrame(series, time.UTC, 4)).describeDataStart()
-	want := "retrospectrum started to measure this target at " + time.Unix(series.RowEndUnixSeconds[2], 0).UTC().Format("15:04") + "."
+	want := "Measurements for this target began at " + time.Unix(series.RowEndUnixSeconds[2], 0).UTC().Format("15:04") + "."
 	if got != want {
 		t.Fatalf("describeDataStart() = %q, want %q", got, want)
 	}

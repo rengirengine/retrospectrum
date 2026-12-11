@@ -1,4 +1,4 @@
-// Command retro measures latency with the method of SmokePing. It sends a
+// Command retro measures network latency using SmokePing's method. It sends a
 // series of pings to each target in a round. It stores the median and the
 // packet loss of these pings in round-robin archives, together with the
 // individual ping times, which are drawn as "smoke" around the median in
@@ -66,7 +66,7 @@ func allCommands() []command {
 	return []command{
 		{
 			name:    "ping",
-			summary: "measure hosts now, without a configuration",
+			summary: "measure latency to hosts without a configuration file",
 			usage:   pingUsage,
 			run:     runPing,
 		},
@@ -104,7 +104,7 @@ func allCommands() []command {
 		},
 		{
 			name:    "probes",
-			summary: "list probe types, or the settings of one type",
+			summary: "list probe types or show the settings for one type",
 			usage:   probesUsage,
 			run:     runProbes,
 		},
@@ -122,7 +122,7 @@ func allCommands() []command {
 		},
 		{
 			name:    "reload",
-			summary: "make the daemon read its configuration again",
+			summary: "reload the daemon's configuration",
 			usage:   reloadUsage,
 			run:     runReload,
 		},
@@ -134,7 +134,7 @@ func allCommands() []command {
 		},
 		{
 			name:    "events",
-			summary: "list recorded events, such as alerts and sleeps",
+			summary: "list recorded events, including alerts and periods of sleep",
 			usage:   eventsUsage,
 			run:     runEvents,
 		},
@@ -159,7 +159,7 @@ func allCommands() []command {
 		},
 		{
 			name:    "import-rrdtool",
-			summary: "import an `rrdtool dump` of an old SmokePing RRD into a target",
+			summary: "import a target's history from a SmokePing database dump",
 			usage:   importUsage,
 			run:     runImport,
 		},
@@ -294,16 +294,16 @@ func runHelp(invocation *invocation, arguments []string) int {
 	if len(arguments) > 0 {
 		return printCommandUsage(invocation, arguments)
 	}
-	fmt.Fprintf(invocation.stdout, "retro %s measures latency with the method of SmokePing.\n\nCommands:\n", version)
+	fmt.Fprintf(invocation.stdout, "retro %s measures network latency using SmokePing's method.\n\nCommands:\n", version)
 	for _, command := range allCommands() {
 		if command.hidden {
 			continue
 		}
 		fmt.Fprintf(invocation.stdout, "  %-15s %s\n", command.name, command.summary)
 	}
-	fmt.Fprintf(invocation.stdout, "\nRun `retro help COMMAND` for the options of a command.\n")
+	fmt.Fprintf(invocation.stdout, "\nRun `retro help COMMAND` to see how to use a command.\n")
 	configurationFile := invocation.paths.ConfigurationFile
-	fmt.Fprintf(invocation.stdout, "retro reads the configuration from %s (%s) unless --config is given.\n", configurationFile.Path, configurationFile.ChosenBecause)
+	fmt.Fprintf(invocation.stdout, "The default configuration is %s (%s). Use --config FILE to select another file.\n", configurationFile.Path, configurationFile.ChosenBecause)
 	return exitSuccess
 }
 

@@ -126,7 +126,7 @@ func (client *daemonClient) request(method string, path string, answer any) erro
 func (client *daemonClient) requestWithBody(method string, path string, requestDocument any, answer any) error {
 	_, err := os.Stat(client.socketPath)
 	if err != nil {
-		return fmt.Errorf("the daemon socket %s does not exist (start the daemon with `retro start`)", client.socketPath)
+		return fmt.Errorf("daemon socket %s does not exist. Start the daemon with `retro start`", client.socketPath)
 	}
 	var requestBody io.Reader
 	if requestDocument != nil {
@@ -145,7 +145,7 @@ func (client *daemonClient) requestWithBody(method string, path string, requestD
 	}
 	response, err := client.httpClient.Do(httpRequest)
 	if err != nil {
-		return fmt.Errorf("the daemon does not answer on %s: %v", client.socketPath, err)
+		return fmt.Errorf("could not reach the daemon on %s: %v", client.socketPath, err)
 	}
 	// An error from Close is not important, because the body is only read.
 	defer response.Body.Close()

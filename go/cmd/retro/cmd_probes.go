@@ -10,14 +10,12 @@ import (
 
 const probesUsage = `usage: retro probes [TYPE]
 
-This command lists the probe types. It lists the settings of TYPE instead
-when TYPE is given. The line of each setting contains the place where it
-may be set and its default with the unit. The meaning of the setting
-follows below that line. TYPE may be written in any letter case, such as
-tcpping.
+List the available probe types, or specify a type to see what each setting
+controls, where to set it and its default value. Type names are
+case-insensitive, so tcpping and TCPPing select the same probe.
 
-Use a type in the configuration with "probe = TYPE" on a target. You can
-also declare a named instance with its own settings in *** Probes ***.`
+Set "probe = TYPE" on a target, or define a named probe with its own
+settings in *** Probes ***.`
 
 func runProbes(invocation *invocation, arguments []string) int {
 	if len(arguments) > 1 {
@@ -50,7 +48,7 @@ func parseProbeTypeName(name string) (string, *usageProblem) {
 // printProbeTypes prints the probe types, each with a summary of what it
 // measures.
 func printProbeTypes(invocation *invocation) {
-	fmt.Fprintln(invocation.stdout, "Use a probe type with \"probe = TYPE\" on a target, or declare an instance")
+	fmt.Fprintln(invocation.stdout, "Set \"probe = TYPE\" on a target, or define a named probe")
 	fmt.Fprintln(invocation.stdout, "with its own settings in *** Probes ***.")
 	fmt.Fprintln(invocation.stdout)
 	for _, typeName := range probe.TypeNames() {
@@ -63,7 +61,7 @@ func printProbeTypes(invocation *invocation) {
 			fmt.Fprintf(invocation.stdout, "  %-10s %s\n", label, summaryLine)
 		}
 	}
-	fmt.Fprintln(invocation.stdout, "\nRun `retro probes TYPE` for a type's settings.")
+	fmt.Fprintln(invocation.stdout, "\nRun `retro probes TYPE` to see the settings for one probe type.")
 }
 
 // printProbeTypeSettings prints the settings of a probe type, together with
@@ -76,8 +74,8 @@ func printProbeTypeSettings(invocation *invocation, description probe.TypeDescri
 			fmt.Fprintf(invocation.stdout, "  %-16s   %s\n", "", meaningLine)
 		}
 	}
-	fmt.Fprintln(invocation.stdout, "\nProbe sections in *** Probes *** may also set step, pings and offset. Probes")
-	fmt.Fprintln(invocation.stdout, "that do not set them use step and pings from *** Database *** and offset from")
+	fmt.Fprintln(invocation.stdout, "\nYou can also set step, pings and offset in *** Probes ***. By default,")
+	fmt.Fprintln(invocation.stdout, "probes inherit step and pings from *** Database *** and offset from")
 	fmt.Fprintln(invocation.stdout, "*** General ***.")
 }
 
@@ -91,15 +89,15 @@ func whereSettingIsSet(setting probe.SettingDescription) string {
 }
 
 // describeSettingDefault returns the default of a setting with its unit,
-// or "without a default" when the setting does not have one.
+// or "no default" when the setting does not have one.
 func describeSettingDefault(setting probe.SettingDescription) string {
 	if setting.DefaultValue != "" {
 		return "default " + textfmt.ValueWithUnit(setting.DefaultValue, setting.Unit)
 	}
 	if setting.Unit != "" {
-		return "without a default, in " + setting.Unit
+		return "no default, in " + setting.Unit
 	}
-	return "without a default"
+	return "no default"
 }
 
 // describeKnownProbeType returns the description of a probe type whose name

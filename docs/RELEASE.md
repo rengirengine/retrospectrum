@@ -1,34 +1,74 @@
 # Releases
 
-The CI builds a release archive for each platform when you push a tag
-such as `v0.9.0` to GitLab. The GitLab pipeline of the tag builds the
-Linux archives. The release workflow in the GitHub mirror builds the
-macOS and BSD archives (see [CI.md](CI.md)). Each job uploads its
-archive to the package `retrospectrum` of version 0.9.0, in the package
-registry of the GitLab project. You check the archives there. Then you
-run the manual job `release`. This job creates the GitLab release with
-the archives and their SHA-256 sums in `SHA256SUMS`.
+The CI builds a release archive for each supported platform when you
+push a version tag to GitLab, such as `v0.9.0`. The archive jobs upload
+their files to the package registry of the GitLab project.
+
+## Making a release
+
+Check that the pipeline of the commit has passed, including the jobs
+in the stage `external`. From that commit, tag the version and push the
+tag to GitLab. Use the version you are releasing in place of 0.9.0.
+
+```sh
+git tag v0.9.0          # tags the current commit locally
+git push origin v0.9.0  # sends the tag to GitLab and starts its archive jobs
+```
+
+For an annotated tag, use `git tag -a v0.9.0` in place of the first
+command. The message you write then begins the release notes.
+
+Wait until the archive jobs of the tag have finished, including the GitHub
+jobs in the stage `external`. Then download the archive for your computer
+from the [package registry](#the-package-and-the-release-job). Extract it
+and run `bin/retro doctor` from the extracted directory to check the
+installation. Finally, run the job `release` in the pipeline of the tag.
+
+Push a tag for a release candidate, such as `v0.9.0-rc.1`, to try the
+archive jobs without a release. Do not run the job `release` in its
+pipeline. You can delete the tag and the package `retrospectrum` of
+version 0.9.0-rc.1 afterward.
+
+## Alpha releases
+
+Alpha tags, such as `v0.1.0-alpha.1`, are released without the manual
+step. The release workflow in the mirror ends with the job `publish`
+for these tags. The job runs after all macOS and BSD archive jobs have
+succeeded. It checks that the package contains all ten archives. Then it
+starts the job `release` in the GitLab pipeline of the tag (see
+`publish` in [ci/gitlab.sh](../ci/gitlab.sh)).
+
+The release appears a few hours after the push, because the BSD archives
+for arm64 take the longest. The job `publish` prints a warning and leaves
+the release to you in two cases. The first is an archive that is missing
+from the package. The second is a job `release` that GitLab cannot start
+yet, for example because a Linux archive job is still running. Run the
+job `release` yourself in these cases. GitHub runs the job `publish` again
+when you run a failed archive job again with Re-run failed jobs.
+
+The job `publish` starts the job `release` with `GITLAB_TOKEN`. The
+account of this token must be allowed to run jobs for the tag. It must be
+a Maintainer when the tags `v*` are protected in the GitLab project and
+only Maintainers may create them.
 
 ## The archives
 
-The archives are named `retrospectrum-VERSION-OS-ARCH.tar.gz`. Each one
-contains a directory of the same name with the layout of an installation.
-You extract it with `--strip-components 1` into a prefix such as
-`~/.local` or `/usr/local`.
+Each archive contains the layout of an installation. See
+[Installation](INSTALL.md#release-archives) to extract it into a prefix
+such as `~/.local` or `/usr/local`.
 
 ```
 bin/retro
 lib/retrospectrum/retrospectrumd               the daemon, with its own Erlang runtime
 lib/retrospectrum/RetrospectrumNotifier.app    macOS only
-share/retrospectrum/                           README, and the launchd and systemd files
+share/retrospectrum/                           README, docs and the launchd and systemd files
 ```
 
-`make release` builds the archive for the computer on which you run it and
+`make release` builds the archive for your computer and
 writes it to `dist/` (see
-[contrib/release/package.sh](../contrib/release/package.sh)). Each archive
-job runs `make release`. Then it extracts the archive, as a user would, and
-runs the end-to-end test against the extracted programs (see
-[ci/archive.sh](../ci/archive.sh)).
+[contrib/release/package.sh](../contrib/release/package.sh)).
+[ci/archive.sh](../ci/archive.sh) builds the archive, extracts it and
+runs the end-to-end test against the extracted programs.
 
 ## Where each archive is built
 
@@ -53,11 +93,10 @@ set to 13.0.
 
 The Linux container is the `hexpm/elixir` image for Debian 11. The job
 installs make and curl from the Debian snapshot of the image's build
-date, because the security updates of Debian 11 ended in August 2026.
+date so that the package versions match the image.
 
-The BSD archives for arm64 are built in emulated machines. Their build
-takes hours. They are built for each tag, because the release requires
-them.
+All ten archives are required for a release, including the
+[emulated BSD builds on arm64](CI.md#bsd-on-arm64).
 
 ## Signing and notarization on macOS
 
@@ -73,7 +112,7 @@ Settings, Secrets and variables, Actions.
 
 | Secret | Content |
 |---|---|
-| `APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64` | the certificate with its private key, exported from Keychain Access as a .p12 file, in base64 (`base64 -i certificate.p12`) |
+| `APPLE_DEVELOPER_ID_CERTIFICATE_P12_BASE64` | the certificate with its private key, exported from Keychain Access as a .p12 file, in base64. On macOS, `base64 -i certificate.p12` prints the encoded file |
 | `APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD` | the password of the .p12 file |
 | `APPLE_SIGNING_IDENTITY` | the name of the certificate, for example `Developer ID Application: Your Name (TEAMID)` |
 | `APPLE_NOTARY_KEY_P8_BASE64` | the .p8 file of the API key, in base64 |
@@ -120,9 +159,8 @@ the package under Deploy, Package registry in the GitLab project. GitLab
 marks the pipeline of the tag as blocked until you run the job `release`.
 
 The job `release` checks that the package contains the archives of all ten
-platforms. The job fails if any archive is missing. It then lists the
-missing archives. Run the job again after the GitHub jobs in the stage
-`external` have finished. The job writes `SHA256SUMS` and adds the file
+platforms. If any are missing it lists them and fails. Run the job again
+after the missing archives arrive. The job writes `SHA256SUMS` and adds the file
 to the package when all archives are present. Then it creates the
 release with links to the files of the package (see
 [ci/gitlab.sh](../ci/gitlab.sh)). The job writes the release notes from
@@ -140,57 +178,6 @@ Anyone can download the files of the package in a public project before
 you publish the release. The files do not appear on the Releases page
 before the release is published.
 
-## Making a release
-
-First, check that the pipeline of the commit has passed, including the
-jobs in the stage `external`. Then tag the commit and push the tag to
-GitLab.
-
-```sh
-git tag v0.9.0
-git push origin v0.9.0
-```
-
-You can also write a message with `git tag -a v0.9.0`. The message then
-begins the release notes.
-
-Wait until the archive jobs of the tag have finished, including the GitHub
-jobs in the stage `external`. Then download the archive for your computer
-from the package and try it, for example with `retro doctor`. Finally, run
-the job `release` in the pipeline of the tag.
-
-Push a tag for a release candidate, such as `v0.9.0-rc.1`, to try the
-archive jobs without a release. Do not run the job `release` in its
-pipeline. You can delete the tag and the package `retrospectrum` of
-version 0.9.0-rc.1 afterward.
-
-## Alpha releases
-
-Alpha tags, such as `v0.1.0-alpha.1`, are released without the manual
-step. The release workflow in the mirror ends with the job `publish`
-for these tags. The job runs after all macOS and BSD archive jobs have
-succeeded. It checks that the package contains all ten archives. Then it
-starts the job `release` in the GitLab pipeline of the tag (see
-`publish` in [ci/gitlab.sh](../ci/gitlab.sh)).
-
-```sh
-git tag v0.1.0-alpha.1
-git push origin v0.1.0-alpha.1
-```
-
-The release appears a few hours after the push, because the BSD archives
-for arm64 take the longest. The job `publish` prints a warning and leaves
-the release to you in two cases. The first is an archive that is missing
-from the package. The second is a job `release` that GitLab cannot start
-yet, for example because a Linux archive job is still running. Run the
-job `release` yourself in these cases. GitHub runs the job `publish` again
-when you run a failed archive job again with Re-run failed jobs.
-
-The job `publish` starts the job `release` with `GITLAB_TOKEN`. The
-account of this token must be allowed to run jobs for the tag. It must be
-a Maintainer when the tags `v*` are protected in the GitLab project and
-only Maintainers may create them.
-
 ## Building the archives without the CI
 
 You can build the archives of a version yourself, for example
@@ -207,26 +194,26 @@ are useful for a quick test of the CLI on another system.
 
 ### macOS
 
-Build Erlang/OTP and Elixir for macOS 13 once. The build takes about ten
-minutes and requires Homebrew's `openssl@3`.
+Build Erlang/OTP and Elixir for macOS 13 in `$HOME/erlang` once. The
+build takes about ten minutes and requires Homebrew's `openssl@3`.
 
 ```sh
 sh ci/macos-erlang.sh "$HOME/erlang"
 ```
 
-Then build the archive with this Erlang. `MACOS_MINIMUM` makes
-`package.sh` fail when a program requires a newer macOS than 13.0.
+Put the new Erlang and Elixir first in PATH for the archive job.
+`VERSION` sets the version in the programs and the archive name.
+`MACOS_MINIMUM` makes `package.sh` fail when a program requires a
+newer macOS than 13.0.
 
 ```sh
 PATH="$HOME/erlang/bin:$HOME/erlang/elixir/bin:$PATH" \
   MACOS_MINIMUM=13.0 VERSION=0.1.0-alpha.1 sh ci/archive.sh
 ```
 
-`ci/archive.sh` runs `make release` and the end-to-end test against the
-extracted archive. Macs with Apple silicon build the archive for arm64.
-Intel Macs build the archive for amd64. The programs are signed ad hoc
-unless you set the variables of the section "Signing and notarization on
-macOS".
+Macs with Apple silicon build the archive for arm64. Intel Macs build
+the archive for amd64. The programs are signed ad hoc unless you set the
+variables in [Signing and notarization on macOS](#signing-and-notarization-on-macos).
 
 ### Linux
 
@@ -238,15 +225,22 @@ This build takes longer.
 
 ```sh
 for arch in amd64 arm64; do
+  # Mount the sources read-only and the host output directory at /out.
   docker run --rm --platform linux/$arch \
     -v "$PWD":/src:ro -v "$PWD/dist":/out -e VERSION=0.1.0-alpha.1 \
     hexpm/elixir:1.19.6-erlang-28.5.0.6-debian-bullseye-20260824-slim sh -ec '
+      # Select the Debian snapshot that contains the packages of this image.
       sed -i -e "s|^deb |# deb |" -e "s|^# deb http://snapshot|deb http://snapshot|" /etc/apt/sources.list
+      # Read the package lists even though the snapshot has expired.
       apt-get -o Acquire::Check-Valid-Until=false update
+      # Install the build and download tools and the HTTPS certificates.
       apt-get install -y --no-install-recommends make curl ca-certificates
+      # Install Go and put its programs on the search path.
       sh /src/ci/install-go.sh
       export PATH=/usr/local/go/bin:$PATH
+      # Work in a writable copy and remove any previous build products.
       cp -R /src /build && cd /build && make clean
+      # Build and test the archive, then copy it to the host.
       sh ci/archive.sh
       cp dist/retrospectrum-*.tar.gz /out/'
 done
@@ -255,16 +249,12 @@ done
 ### FreeBSD, OpenBSD and NetBSD
 
 Build each BSD archive in a new virtual machine of that system and
-architecture. `ci/bsd.sh` installs Go, Erlang, Elixir and bash with the
-system's packages. Therefore, it must run as root.
+architecture. Run `ci/bsd.sh` as root. It installs the build tools,
+then builds and tests the archive of the given version.
 
 ```sh
 VERSION=0.1.0-alpha.1 sh ci/bsd.sh archive
 ```
-
-The virtual machines of [bsd.yml](../.github/workflows/bsd.yml) run the
-same command. The archive runs on the major release of the machine that
-built it.
 
 ### Checksums
 
@@ -273,3 +263,5 @@ Write the SHA-256 sums of the archives when all ten are in `dist/`.
 ```sh
 cd dist && shasum -a 256 retrospectrum-0.1.0-alpha.1-*.tar.gz > SHA256SUMS
 ```
+
+[Documentation](README.md)

@@ -162,9 +162,19 @@ func parseFlagsWithoutArguments(flagSet *flag.FlagSet, arguments []string) *usag
 	positionals, problem := parseFlags(flagSet, arguments)
 	if problem == nil && len(positionals) > 0 {
 		commandName := strings.TrimPrefix(flagSet.Name(), "retro ")
-		problem = newUsageProblem("%s does not take arguments, but got %q", commandName, positionals)
+		problem = newUsageProblem("%s does not take positional arguments. Remove %s", commandName, quotedArguments(positionals))
 	}
 	return problem
+}
+
+// quotedArguments keeps each argument recognizable, including empty strings
+// and paths with spaces.
+func quotedArguments(arguments []string) string {
+	var quoted []string
+	for _, argument := range arguments {
+		quoted = append(quoted, strconv.Quote(argument))
+	}
+	return joinWithConjunction(quoted, "and")
 }
 
 // These variables match the errors of the flag package, whose messages
@@ -194,7 +204,7 @@ func describeFlagError(flagSet *flag.FlagSet, err error) string {
 	if match := invalidValuePattern.FindStringSubmatch(message); match != nil {
 		description := fmt.Sprintf("%s is not a valid value for --%s", match[1], match[2])
 		if expected := describeExpectedValue(flagSet.Lookup(match[2])); expected != "" {
-			description += " (it requires " + expected + ")"
+			description += ". Use " + expected
 		}
 		return description
 	}
@@ -281,9 +291,9 @@ func newMissingConfiguration(invocation *invocation, path string) *missingConfig
 
 func (missing *missingConfiguration) Error() string {
 	if missing.isDefaultPath {
-		return fmt.Sprintf("the configuration file %s does not exist (create a starter configuration with `retro config init`, or pass --config)", missing.path)
+		return fmt.Sprintf("configuration file %s does not exist. Run `retro config init` to create it or use --config FILE to select an existing file", missing.path)
 	}
-	return fmt.Sprintf("the configuration file %s does not exist (create a starter configuration with `retro config init --config %s`)",
+	return fmt.Sprintf("configuration file %s does not exist. Create it with `retro config init --config %s`",
 		missing.path, missing.path)
 }
 

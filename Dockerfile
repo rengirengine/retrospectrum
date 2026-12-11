@@ -1,8 +1,7 @@
 # docker build creates an image with retro and the daemon from this file.
 # The daemon runs in the foreground. Therefore, its log is available with
 # `docker logs`. The configuration, the data and the state are stored in
-# the volume at /home/retro. The section "Running in Docker" of the README
-# contains the instructions.
+# the volume at /home/retro. See docs/DOCKER.md for the instructions.
 
 FROM golang:1.27-alpine AS go
 ARG VERSION=0.9.0-dev

@@ -282,18 +282,18 @@ func TestExplainInPlainEnglish(t *testing.T) {
 		pattern     string
 		mustContain []string
 	}{
-		{KindPacketLossPercent, ">0%,*12*,>0%,*12*,>0%", []string{"from oldest to newest", "packet loss above 0%", "up to 12 rounds with any value", "the latest round"}},
+		{KindPacketLossPercent, ">0%,*12*,>0%,*12*,>0%", []string{"From oldest to newest", "packet loss above 0%", "up to 12 rounds with any value", "the latest round"}},
 		{KindMedianRoundTripTimeMilliseconds, "<10,==U,>=100", []string{"a median round-trip time below 10 ms", "an unknown median (all pings were lost or data is missing)", "a median round-trip time of at least 100 ms"}},
-		{KindPacketLossPercent, "==S,==0%", []string{"since measuring started", "0% packet loss"}},
+		{KindPacketLossPercent, "==S,==0%", []string{"since measurements began", "0% packet loss"}},
 		{KindMedianRoundTripTimeMilliseconds, ">100", []string{"The pattern matches when the latest round has a median round-trip time above 100 ms."}},
 		// Repeated conditions are described once, with their count.
 		{KindMedianRoundTripTimeMilliseconds, "<100,<100,<100,>100,>100,>100", []string{
-			"from oldest to newest, are 3 rounds with a median round-trip time below 100 ms, then 3 rounds with a median round-trip time above 100 ms, ending with the latest round."}},
-		{KindPacketLossPercent, ">5%,>5%,*3*,<1%", []string{"2 rounds with packet loss above 5%, then up to 3 rounds with any value, then the latest round with packet loss below 1%."}},
+			"From oldest to newest, a match requires 3 rounds with a median round-trip time below 100 ms, then 3 rounds with a median round-trip time above 100 ms. The sequence must end with the latest round."}},
+		{KindPacketLossPercent, ">5%,>5%,*3*,<1%", []string{"2 rounds with packet loss above 5%, then up to 3 rounds with any value, then a round with packet loss below 1%. The sequence must end with the latest round."}},
 		{KindPacketLossPercent, ">0%,>0%,>0%", []string{"The pattern matches when the 3 most recent rounds have packet loss above 0%."}},
-		{KindPacketLossPercent, "==S,>10%,>10%", []string{"The pattern matches when the 2 rounds since measuring started have packet loss above 10%."}},
-		{KindPacketLossPercent, "==S,*3*,>0%", []string{"The pattern matches when the rounds since measuring started, from oldest to newest, are up to 3 rounds with any value, then the latest round with packet loss above 0%."}},
-		{KindPacketLossPercent, "==S,==0%", []string{"The pattern matches when the only round since measuring started has 0% packet loss."}},
+		{KindPacketLossPercent, "==S,>10%,>10%", []string{"The pattern matches when the 2 rounds since measurements began have packet loss above 10%."}},
+		{KindPacketLossPercent, "==S,*3*,>0%", []string{"From oldest to newest, a match requires up to 3 rounds with any value, then a round with packet loss above 0%. The sequence must cover every round since measurements began."}},
+		{KindPacketLossPercent, "==S,==0%", []string{"The pattern matches when the only round since measurements began has 0% packet loss."}},
 	} {
 		text := mustParse(t, c.kind, c.pattern).Explain()
 		for _, want := range c.mustContain {

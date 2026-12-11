@@ -15,7 +15,7 @@ func tcpPingProbeType() probeType {
 	pinger := perTargetPinger[tcpTargetSettings]{
 		description: TypeDescription{
 			Type:    "TCPPing",
-			Summary: "Time to complete a TCP handshake (connect) to host:port, excluding the name resolution.",
+			Summary: "Measures how long a TCP handshake takes after the host name has been resolved.",
 			Settings: append(perTargetSettings("5"),
 				SettingDescription{Name: "port", SettableOnTarget: true, DefaultValue: "80", Meaning: "TCP port to connect to"},
 			),

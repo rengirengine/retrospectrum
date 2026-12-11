@@ -73,7 +73,7 @@ func dnsProbeType() probeType {
 	pinger := perTargetPinger[dnsTargetSettings]{
 		description: TypeDescription{
 			Type:    "DNS",
-			Summary: "Time until a DNS server answers a query (the target host is the server unless `server` is set).",
+			Summary: "Measures how long a DNS query takes. The target host handles the query unless you specify a different server.",
 			Settings: append(perTargetSettings("5"),
 				SettingDescription{Name: "lookup", SettableOnTarget: true, DefaultValue: ".", Meaning: "name to query"},
 				SettingDescription{Name: "recordtype", SettableOnTarget: true, DefaultValue: "A", Meaning: "record type to query (A, AAAA, NS, MX, TXT, SOA, CNAME, PTR or SRV)"},

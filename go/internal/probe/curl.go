@@ -23,7 +23,7 @@ func curlProbeType() probeType {
 	pinger := perTargetPinger[curlTargetSettings]{
 		description: TypeDescription{
 			Type:    "Curl",
-			Summary: "Time to fetch a URL completely (name resolution, connection, TLS, request and the whole body), like curl's time_total.",
+			Summary: "Measures the time to fetch a complete response, including name resolution, connection, TLS and body transfer, like curl's time_total.",
 			Settings: append(perTargetSettings("10"),
 				SettingDescription{Name: "urlformat", SettableOnTarget: true, DefaultValue: "http://%host%/", Meaning: "URL to fetch (%host% is replaced by the target's host)"},
 				SettingDescription{Name: "expect", SettableOnTarget: true, DefaultValue: "", Meaning: "text that the response body must contain for the ping to succeed"},

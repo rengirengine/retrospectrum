@@ -699,7 +699,7 @@ host = 192.0.2.1
 	}
 	// The explanation of the alert appears on its own lines below the
 	// pattern.
-	if !regexp.MustCompile(`\n  latency +<100,<100,>100,>100\n {19}The pattern matches when the most recent rounds`).MatchString(text) {
+	if !regexp.MustCompile(`\n  latency +<100,<100,>100,>100\n {19}From oldest to newest, a match requires`).MatchString(text) {
 		t.Errorf("alert layout")
 	}
 	// The value column is aligned in all rows, including the row of the

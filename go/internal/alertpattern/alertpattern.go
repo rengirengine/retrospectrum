@@ -450,13 +450,12 @@ func (pattern *Pattern) Explain() string {
 	elements := pattern.Elements
 	oneRoundFormat := "The pattern matches when the latest round has %s."
 	equalRoundsFormat := "The pattern matches when the %d most recent rounds have %s."
-	differentRoundsFormat := "The pattern matches when the most recent rounds, from oldest to newest, are %s."
+	differentRoundsFormat := "From oldest to newest, a match requires %s. The sequence must end with the latest round."
 	if elements[0].IsStart {
 		elements = elements[1:]
-		oneRoundFormat = "The pattern matches when the only round since measuring started has %s."
-		equalRoundsFormat = "The pattern matches when the %d rounds since measuring started have %s."
-		differentRoundsFormat = "The pattern matches when the rounds since measuring started, " +
-			"from oldest to newest, are %s."
+		oneRoundFormat = "The pattern matches when the only round since measurements began has %s."
+		equalRoundsFormat = "The pattern matches when the %d rounds since measurements began have %s."
+		differentRoundsFormat = "From oldest to newest, a match requires %s. The sequence must cover every round since measurements began."
 	}
 	runs := describedRuns(elements, pattern.Kind)
 	// Wildcards form runs of their own. Parse requires at least one
@@ -470,9 +469,8 @@ func (pattern *Pattern) Explain() string {
 		return fmt.Sprintf(equalRoundsFormat, runs[0].count, condition)
 	}
 	var phrases []string
-	for runIndex, run := range runs {
-		isLastRun := runIndex == len(runs)-1
-		phrases = append(phrases, run.phrase(isLastRun))
+	for _, run := range runs {
+		phrases = append(phrases, run.phrase())
 	}
 	return fmt.Sprintf(differentRoundsFormat, strings.Join(phrases, ", then "))
 }
@@ -504,21 +502,10 @@ func describedRuns(elements []Element, kind Kind) []describedRun {
 	return runs
 }
 
-// phrase returns the text of a run for Explain. The text of the last run
-// contains "the latest round" if the run is a comparison. Such a run is the
-// latest round or ends with it.
-func (run describedRun) phrase(isLastRun bool) string {
-	switch {
-	case run.isWildcard:
+// phrase describes a run once, with the count for repeated conditions.
+func (run describedRun) phrase() string {
+	if run.count == 1 {
 		return run.description
-	case run.count > 1:
-		countedPhrase := fmt.Sprintf("%d rounds with %s", run.count, strings.TrimPrefix(run.description, "a round with "))
-		if isLastRun {
-			countedPhrase += ", ending with the latest round"
-		}
-		return countedPhrase
-	case isLastRun:
-		return strings.Replace(run.description, "a round with", "the latest round with", 1)
 	}
-	return run.description
+	return fmt.Sprintf("%d rounds with %s", run.count, strings.TrimPrefix(run.description, "a round with "))
 }

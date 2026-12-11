@@ -7,7 +7,7 @@
 #   bin/retro
 #   lib/retrospectrum/retrospectrumd              the daemon, with its own Erlang runtime
 #   lib/retrospectrum/RetrospectrumNotifier.app   macOS only
-#   share/retrospectrum/                          README and the launchd and systemd files
+#   share/retrospectrum/                          README, docs and the launchd and systemd files
 #
 # The archive does not require an installed Erlang, because the daemon's
 # release contains the Erlang runtime of the build machine. However, it
@@ -48,7 +48,7 @@ cp -RL lib/retrospectrum/retrospectrumd "$staging/lib/retrospectrum/retrospectru
 if [ -d lib/retrospectrum/RetrospectrumNotifier.app ]; then
   cp -R lib/retrospectrum/RetrospectrumNotifier.app "$staging/lib/retrospectrum/"
 fi
-cp -R contrib/launchd contrib/systemd README.md "$staging/share/retrospectrum/"
+cp -R contrib/launchd contrib/systemd README.md docs "$staging/share/retrospectrum/"
 
 if [ "$os" = darwin ]; then
   sh "$script_directory/sign-macos.sh" "$staging"

@@ -29,7 +29,7 @@ func icmpProbeType(name string, ipVersion int) probeType {
 	return probeType{
 		description: TypeDescription{
 			Type:    name,
-			Summary: fmt.Sprintf("Native ICMPv%d echo requests (pings) without an external program, sent as `fping -C` sends them.", ipVersion),
+			Summary: fmt.Sprintf("Sends ICMPv%d echo requests directly, following the same pattern as `fping -C`.", ipVersion),
 			Settings: []SettingDescription{
 				{Name: "timeout", DefaultValue: "1.5", Unit: "seconds", Meaning: "seconds to wait for an echo reply before counting the ping as lost"},
 				{Name: "hostinterval", DefaultValue: "1", Unit: "seconds", Meaning: "seconds between consecutive pings to the same target (fping -p)"},

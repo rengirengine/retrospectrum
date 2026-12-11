@@ -135,13 +135,15 @@ worker_version=$(sed -n 's/.*"worker_version": "\([^"]*\)".*/\1/p' <<<"$status_j
 ok
 
 step "the alert program runs for the host that does not exist"
-for _ in $(seq 1 40); do [[ -s "$home/alerts.txt" ]] && break; sleep 0.5; done
-grep -q "^unreachable|Local.Nowhere|loss: 100%|" "$home/alerts.txt" || fail "alert program: $(cat "$home/alerts.txt" 2>/dev/null)"
+unreachable='^unreachable|Local\.Nowhere|loss: 100%|'
+for _ in $(seq 1 40); do grep -q "$unreachable" "$home/alerts.txt" 2>/dev/null && break; sleep 0.5; done
+grep -q "$unreachable" "$home/alerts.txt" || fail "alert program: $(cat "$home/alerts.txt" 2>/dev/null)"
 ok
 
 step "the edge-triggered alert is raised once"
-for _ in $(seq 1 40); do grep -q "^down|" "$home/alerts.txt" && break; sleep 0.5; done
-[[ $(grep -c "^down|Local.Nowhere|.*|no-such-host.invalid|1|$" "$home/alerts.txt") == 1 ]] ||
+nowhere_raised='^down|Local\.Nowhere|.*|no-such-host\.invalid|1|$'
+for _ in $(seq 1 40); do grep -q "$nowhere_raised" "$home/alerts.txt" && break; sleep 0.5; done
+[[ $(grep -c "$nowhere_raised" "$home/alerts.txt") == 1 ]] ||
   fail "raised alerts: $(grep "^down|" "$home/alerts.txt")"
 ok
 
@@ -183,7 +185,7 @@ for _ in $(seq 1 40); do
   sleep 0.5
 done
 [[ -n "$round" && "$round" -gt $((started + 4)) ]] || fail "no rounds after the restart"
-[[ $(grep -c "^down|.*|1|$" "$home/alerts.txt") == 1 ]] || fail "raised again: $(grep "^down|" "$home/alerts.txt")"
+[[ $(grep -c "$nowhere_raised" "$home/alerts.txt") == 1 ]] || fail "raised again: $(grep "^down|" "$home/alerts.txt")"
 if output_contains "alert_state_not_restored" "$retro" events; then fail "the alert state was not restored"; fi
 ok
 

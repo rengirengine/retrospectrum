@@ -16,18 +16,18 @@ import (
 
 const reportUsage = `usage: retro report [options]
 
-This command prints one line per measured target over a time window, worst
-first. Each line contains the rounds with data, the statistics of the
-rounds' median round-trip times (average, minimum, maximum and standard
-deviation) and the packet loss (average and maximum).
+Each row summarizes one target over the selected time window. It shows
+how many intervals have data, latency statistics and packet loss.
+For longer time windows, an interval can average several rounds.
 
 options:
-  --last SPAN     window ending now (default 24h)
-  --since TIME    window start instead of --last, such as yesterday, today,
-                  14:00, 2d (two days ago), 2024-12-05 or "2024-12-05 14:00"
-  --until TIME    window end (default now), in the formats of --since
-  --sort ORDER    worst (the default, by loss and then by median), name,
-                  median, loss or jitter
+  --last SPAN     window length (default 24h)
+  --since TIME    set the start time, overriding --last. Examples include today,
+                  yesterday, 14:00, 2d (two days ago), 2024-12-05 or "2024-12-05 14:00"
+  --until TIME    set the end time (default now) using the same formats as --since
+  --sort ORDER    worst (default), name, median, loss or jitter. The default
+                  puts missing loss data first, then sorts by average loss
+                  and average median latency, highest first.
   --json
   --config FILE`
 
@@ -196,15 +196,15 @@ func newReportLine(configuration *config.Configuration, target *config.TargetSec
 func findReportSortOrder(name string) (reportSortOrder, bool) {
 	switch name {
 	case "worst":
-		return reportSortOrder{description: "worst first (packet loss, then median)", less: worstFirst}, true
+		return reportSortOrder{description: "by average loss, then average median (descending)", less: worstFirst}, true
 	case "name":
 		return reportSortOrder{description: "by name", less: byTargetIdentifier}, true
 	case "median":
-		return reportSortOrder{description: "highest median first", less: highestMedianFirst}, true
+		return reportSortOrder{description: "highest average median latency first", less: highestMedianFirst}, true
 	case "loss":
-		return reportSortOrder{description: "most packet loss first", less: mostPacketLossFirst}, true
+		return reportSortOrder{description: "highest average loss first", less: mostPacketLossFirst}, true
 	case "jitter":
-		return reportSortOrder{description: "most jitter first", less: mostJitterFirst}, true
+		return reportSortOrder{description: "highest jitter first", less: mostJitterFirst}, true
 	}
 	return reportSortOrder{}, false
 }
@@ -256,13 +256,13 @@ func valueOr(value *float64, fallback float64) float64 {
 var reportColumns = []textfmt.Column{
 	{Title: "target"},
 	{Title: "probe"},
-	{Title: "rounds", AlignRight: true},
-	{Title: "median ms", AlignRight: true},
-	{Title: "lowest", AlignRight: true},
-	{Title: "highest", AlignRight: true},
+	{Title: "intervals", AlignRight: true},
+	{Title: "avg median", AlignRight: true},
+	{Title: "min median", AlignRight: true},
+	{Title: "max median", AlignRight: true},
 	{Title: "jitter", AlignRight: true},
-	{Title: "loss %", AlignRight: true},
-	{Title: "worst %", AlignRight: true},
+	{Title: "avg loss %", AlignRight: true},
+	{Title: "max loss %", AlignRight: true},
 }
 
 // printReport prints the report as a table. It also lists the targets
@@ -275,10 +275,9 @@ func printReport(invocation *invocation, options reportOptions, lines []reportLi
 	rows, failures := reportRows(lines, missing)
 	if len(rows) > 0 {
 		textfmt.Table(invocation.stdout, reportColumns, rows)
-		fmt.Fprintln(invocation.stdout, "\nThe rounds column contains the number of rounds with data and the number of rounds in the window.")
-		fmt.Fprintln(invocation.stdout, "The median ms column contains the average of the rounds' medians. Lowest, highest and jitter are the")
-		fmt.Fprintln(invocation.stdout, "minimum, the maximum and the standard deviation of these medians. Loss % is the average packet loss.")
-		fmt.Fprintln(invocation.stdout, "Worst % is the packet loss of the worst round.")
+		fmt.Fprintln(invocation.stdout, "\nAn interval counts as measured when its packet loss is known, including 100% loss.")
+		fmt.Fprintln(invocation.stdout, "Latency and jitter are in milliseconds. Jitter is the standard deviation of the interval medians.")
+		fmt.Fprintln(invocation.stdout, "For longer time windows, an interval can average several rounds.")
 		if newTargets := describeNewTargets(lines); newTargets != "" {
 			for _, wrappedLine := range textfmt.Wrap(newTargets, 100) {
 				fmt.Fprintln(invocation.stdout, wrappedLine)
@@ -289,13 +288,13 @@ func printReport(invocation *invocation, options reportOptions, lines []reportLi
 		if len(rows) > 0 {
 			fmt.Fprintln(invocation.stdout)
 		}
-		latestRounds := "Their latest rounds are in steps that end by "
+		latestRounds := "Their latest measurement intervals end by "
 		if len(missing.stepsInProgress) == 1 {
-			latestRounds = "Its latest round is in the step that ends at "
+			latestRounds = "Its latest measurement interval ends at "
 		}
-		message := "Waiting for a completed step in this window: " + strings.Join(missing.stepsInProgress, ", ") +
+		message := "Waiting for the first complete interval for " + strings.Join(missing.stepsInProgress, ", ") +
 			". " + latestRounds + localClock(missing.latestStepEndUnixSeconds) +
-			". The report contains a step after the first round that follows its end."
+			". Each interval appears in the report after the first round following its end."
 		for _, wrappedLine := range textfmt.Wrap(message, 100) {
 			fmt.Fprintln(invocation.stdout, wrappedLine)
 		}
@@ -311,7 +310,7 @@ func printReport(invocation *invocation, options reportOptions, lines []reportLi
 		}
 	}
 	for _, failure := range failures {
-		fmt.Fprintf(invocation.stdout, "\nCould not read: %s\n", failure)
+		fmt.Fprintf(invocation.stdout, "\n%s\n", failure)
 	}
 	printCurrentProblems(invocation, options.windowEnd)
 }
@@ -340,11 +339,7 @@ func printCurrentProblems(invocation *invocation, windowEnd time.Time) {
 	fmt.Fprintf(invocation.stdout, "\nThe daemon reports these problems in its latest rounds:\n%s\n", strings.Join(problems, "\n"))
 }
 
-// describeNewTargets returns the sentences about the targets that
-// retrospectrum started to measure in the window, such as "retrospectrum
-// started to measure Web.Apple at 16:20:00. Its rounds count from that
-// time." It returns an empty string when the report does not contain such
-// targets.
+// describeNewTargets gives the start times used for new targets' round counts.
 func describeNewTargets(lines []reportLine) string {
 	var starts []string
 	for _, line := range lines {
@@ -352,13 +347,10 @@ func describeNewTargets(lines []reportLine) string {
 			starts = append(starts, line.TargetIdentifier+" at "+localClock(*line.MeasuredSinceUnixSeconds))
 		}
 	}
-	switch len(starts) {
-	case 0:
+	if len(starts) == 0 {
 		return ""
-	case 1:
-		return "retrospectrum started to measure " + starts[0] + ". Its rounds count from that time."
 	}
-	return "retrospectrum started to measure " + joinWithConjunction(starts, "and") + ". Their rounds count from these times."
+	return "Interval counts start with the first stored data for each new target (" + joinWithConjunction(starts, "and") + ")."
 }
 
 // reportRows returns the table rows, and the problems of the targets that
@@ -373,7 +365,7 @@ func reportRows(lines []reportLine, missing missingData) ([][]string, []string) 
 		}
 		if line.Problem != "" && line.RoundsInWindow == 0 {
 			if !slices.Contains(missing.neverMeasured, line.TargetIdentifier) {
-				failures = append(failures, line.Problem)
+				failures = append(failures, line.TargetIdentifier+": "+line.Problem)
 			}
 			continue
 		}

@@ -23,48 +23,40 @@ import (
 
 const startUsage = `usage: retro start [--config FILE] [--foreground [--daemon-log]] [--metrics-address IP:PORT]
 
-This command starts retrospectrumd, the measuring daemon, with the
-configuration. The daemon serves its API on the daemon socket (see retro
-config paths). It writes its log to the daemon log. It rotates that file at
-4 MiB into a single .1 copy.
+Start retrospectrumd, the measurement daemon. Its API uses a local socket.
+Run retro config paths to find the socket and log file. The daemon rotates
+the log at 4 MiB and keeps one previous copy with the suffix .1.
 
-This command asks launchd or systemd to start the daemon with the options
-of the service when retro service install has installed the service. The
-service manager then restarts the daemon after a failure. Give --config,
---metrics-address or --foreground to start the daemon without the service
-manager.
+If you installed a login service with retro service install, launchd or
+systemd starts the daemon with the service's options and restarts it after
+a failure. To start it directly, pass --config, --metrics-address or
+--foreground.
 
-The --foreground option keeps the daemon attached to this terminal. The
-daemon then writes its log to the terminal. The --daemon-log option writes
-that log and the messages of this command to the daemon log instead. The
-daemon stays in the foreground, as launchd and systemd expect. retro service
-install starts the daemon in this way at login on macOS.
+Use --foreground to keep the daemon attached to the terminal and read its
+log there. Add --daemon-log to send both the daemon log and this command's
+messages to the log file. The macOS login service uses both options.
 
-The daemon also serves GET /metrics over TCP when --metrics-address is
-given. Prometheus needs this address because it cannot scrape the daemon
-socket. The daemon does not serve any other part of its API on this address.
-Only this computer can scrape the metrics at 127.0.0.1:9375. Other computers
-can also scrape them at 0.0.0.0:9375.`
+Use --metrics-address to serve GET /metrics over TCP for Prometheus.
+The rest of the API stays on the local socket. Use 127.0.0.1:9375 for
+access from this computer or 0.0.0.0:9375 to listen on every IPv4 interface.`
 
 const stopUsage = `usage: retro stop
 
-This command asks the daemon to stop and waits until it has stopped.
-launchd or systemd starts the daemon again at the next login when retro
-service install has installed the service. Run retro service uninstall to
-stop that as well.`
+Stop the daemon and wait for it to exit. If you installed a login service,
+launchd or systemd will start it again at the next login. Run retro service
+uninstall to remove the login service.`
 
 const reloadUsage = `usage: retro reload
 
-This command sends the running daemon a request to read its configuration
-file again. The daemon continues to measure with the previous configuration
-if the new one has errors. This command then prints the errors. Use retro
-config check to check the configuration without involving the daemon.`
+Ask the running daemon to reload its configuration. If the new configuration
+contains errors, the command lists them and the daemon continues using its
+previous settings. To validate a file separately, run retro config check.`
 
 const statusUsage = `usage: retro status [--json]
 
-This command prints the status of the running daemon. The status contains the
-last and next rounds of the probes, as well as the latest median, loss and
-active alerts of each target.`
+Show each probe's schedule and completed round count. For each target,
+show the latest measurement time, median round-trip time, packet loss
+and active alerts.`
 
 type startOptions struct {
 	configurationPath string
@@ -119,7 +111,7 @@ func startDaemon(invocation *invocation, options startOptions, daemonLog *os.Fil
 	client := newDaemonClient(invocation.paths.DaemonSocket.Path)
 	_, err := client.status()
 	if err == nil {
-		return printFailure(invocation, "the daemon is already running with its API on %s (run `retro status` to see what it is doing)",
+		return printFailure(invocation, "the daemon is already running on %s. Run `retro status` to see its latest measurements",
 			invocation.paths.DaemonSocket.Path)
 	}
 	_, err = loadConfiguration(invocation, options.configurationPath)
@@ -128,7 +120,7 @@ func startDaemon(invocation *invocation, options startOptions, daemonLog *os.Fil
 		return printFailure(invocation, "the daemon was not started: %v", err)
 	}
 	if err != nil {
-		fmt.Fprintf(invocation.stderr, "%v\nthe daemon was not started (fix the configuration first)\n", err)
+		fmt.Fprintf(invocation.stderr, "%v\nFix these configuration errors before starting the daemon.\n", err)
 		return exitFailure
 	}
 	err = paths.CheckSocketPath(invocation.paths.DaemonSocket.Path, runtime.GOOS)
@@ -183,7 +175,7 @@ func parseStartOptions(invocation *invocation, arguments []string) (startOptions
 		return startOptions{}, problem
 	}
 	if *daemonLog && !*foreground {
-		return startOptions{}, newUsageProblem("--daemon-log requires --foreground (the daemon always writes its log to the daemon log in the background)")
+		return startOptions{}, newUsageProblem("--daemon-log requires --foreground. The daemon already logs to a file when it runs in the background")
 	}
 	givesDaemonOptions := false
 	flagSet.Visit(func(option *flag.Flag) {
@@ -215,11 +207,11 @@ func parseStartOptions(invocation *invocation, arguments []string) (startOptions
 func parseMetricsAddress(address string) (string, *usageProblem) {
 	host, portText, err := net.SplitHostPort(address)
 	if err != nil {
-		return "", newUsageProblem("--metrics-address %q is not an IP address with a port, such as 127.0.0.1:9375", address)
+		return "", newUsageProblem("invalid --metrics-address %q. Use an IP address and port, such as 127.0.0.1:9375", address)
 	}
 	ipAddress := net.ParseIP(host)
 	if ipAddress == nil {
-		return "", newUsageProblem("--metrics-address %q requires an IP address instead of %q, such as 127.0.0.1 for this computer only or 0.0.0.0 for other computers as well",
+		return "", newUsageProblem("invalid --metrics-address %q. Replace %q with an IP address, such as 127.0.0.1 for local access or 0.0.0.0 for all IPv4 interfaces",
 			address, host)
 	}
 	port, err := strconv.Atoi(portText)
@@ -355,7 +347,7 @@ func startDaemonInBackground(invocation *invocation, daemonCommand *exec.Cmd, da
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	return printFailure(invocation, "retrospectrumd did not answer within %d seconds (see its log in %s)", daemonStartSeconds, logPath)
+	return printFailure(invocation, "retrospectrumd did not respond within %d seconds. Check the log at %s", daemonStartSeconds, logPath)
 }
 
 // daemonStartSeconds is the longest time that `retro start` waits for the
@@ -392,17 +384,17 @@ const maximumEarlyExitLogLines = 10
 // the last lines that the daemon wrote to its log after logOffsetBytes,
 // because they contain the reason.
 func printEarlyExit(invocation *invocation, exitError error, logPath string, logOffsetBytes int64) int {
-	exitDescription := "exited"
+	exitDescription := "exit status 0"
 	if exitError != nil {
 		exitDescription = exitError.Error()
 	}
-	fmt.Fprintf(invocation.stderr, "retro: retrospectrumd stopped during its start (%s).\n", exitDescription)
+	fmt.Fprintf(invocation.stderr, "retro: retrospectrumd exited during startup (%s).\n", exitDescription)
 	lines := lastLogLines(logPath, logOffsetBytes, maximumEarlyExitLogLines)
 	if len(lines) == 0 {
-		fmt.Fprintf(invocation.stderr, "It did not write a reason to its log in %s.\n", logPath)
+		fmt.Fprintf(invocation.stderr, "The log at %s contains no details about the exit.\n", logPath)
 		return exitFailure
 	}
-	fmt.Fprintf(invocation.stderr, "It wrote these lines to its log in %s:\n", logPath)
+	fmt.Fprintf(invocation.stderr, "Recent log entries from %s\n", logPath)
 	for _, line := range lines {
 		fmt.Fprintf(invocation.stderr, "  %s\n", line)
 	}
@@ -566,12 +558,12 @@ var daemonTargetColumns = []textfmt.Column{
 // wake is printed only when the computer has slept while the daemon was
 // running.
 func printDaemonStatus(invocation *invocation, status daemonStatus) {
-	fmt.Fprintf(invocation.stdout, "%s (process %d) has been running since %s with the configuration %s.\n",
+	fmt.Fprintf(invocation.stdout, "%s (process %d) has been running since %s. Its configuration file is %s.\n",
 		daemonName(status), status.DaemonProcessID, localClock(status.StartedAtUnixSeconds), status.ConfigurationPath)
 	printVersionMismatch(invocation, status)
 	printMetricsAddress(invocation, status)
 	if status.LastWake != nil {
-		fmt.Fprintf(invocation.stdout, "The computer last woke at %s after it slept for %s.\n",
+		fmt.Fprintf(invocation.stdout, "The computer last woke at %s after %s of sleep.\n",
 			localClock(status.LastWake.WokeAtUnixSeconds), describeSleep(status.LastWake.SleptSeconds))
 	}
 	var probeRows [][]string
@@ -617,7 +609,7 @@ func describeVersionMismatch(status daemonStatus) string {
 	if status.WorkerVersion == "" || status.WorkerVersion == version {
 		return ""
 	}
-	return fmt.Sprintf("The daemon was started by retro %s, but this retro program is version %s. "+
+	return fmt.Sprintf("The daemon is using worker version %s. This copy of retro is version %s. "+
 		"Restart the daemon with `retro stop` and `retro start` to use version %s.", status.WorkerVersion, version, version)
 }
 

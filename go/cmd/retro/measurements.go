@@ -87,14 +87,13 @@ func nextRoundAdvice(status daemonStatus, probeNames map[string]bool, targetRefe
 			continue
 		}
 		if probe.RoundInProgress {
-			return fmt.Sprintf("The daemon is measuring %s now (run `retro status` to see the result)", targetReference)
+			return fmt.Sprintf("The daemon is measuring %s now. Run `retro status` to see the result", targetReference)
 		}
 		if nextRoundUnixSeconds == 0 || probe.NextRoundUnixSeconds < nextRoundUnixSeconds {
 			nextRoundUnixSeconds = probe.NextRoundUnixSeconds
 		}
 	}
-	return fmt.Sprintf("The daemon is running. The next round that measures %s starts at %s "+
-		"(run `retro status` to see its result)", targetReference, localClock(nextRoundUnixSeconds))
+	return fmt.Sprintf("The daemon has %s on its schedule. The next round starts at %s. Run `retro status` to see the result", targetReference, localClock(nextRoundUnixSeconds))
 }
 
 // referToTargets returns "it" or "them" when targets contains all of

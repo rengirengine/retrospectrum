@@ -18,10 +18,10 @@ import (
 
 const doctorUsage = `usage: retro doctor [--config FILE]
 
-This command checks the platform, the paths, the configuration, the ICMP
-sockets, fping, the delivery of alerts and the daemon. It prints how to fix
-each problem that it knows a fix for. The exit status is 1 when a check
-found a problem that must be fixed, which is marked with [!!].`
+Check the platform, paths, configuration, ICMP sockets, fping, alert
+delivery and daemon. A [!!] marks a problem that needs attention. The
+output includes a suggested fix when one is available. The command exits
+with status 1 if any check has a [!!] mark.`
 
 // doctorStatus is the result of a check.
 type doctorStatus string
@@ -291,7 +291,7 @@ func checkFping(configuration *config.Configuration) doctorSection {
 	if len(section.items) == 0 {
 		missing := doctorItem{
 			status: doctorAbsent,
-			text:   "fping is not in PATH (only the FPing and FPing6 probes require it)",
+			text:   "fping is missing from PATH. Only FPing and FPing6 require it.",
 		}
 		section.items = append(section.items, missing)
 	}
@@ -356,7 +356,7 @@ func checkDesktopNotifications(invocation *invocation) doctorItem {
 	if err != nil {
 		return doctorItem{
 			status: doctorProblem,
-			text: "desktop notifications cannot appear, because notify-send is not installed. Install libnotify-bin on Debian and Ubuntu, " +
+			text: "Desktop notifications require notify-send. Install libnotify-bin on Debian or Ubuntu, " +
 				"or libnotify on other systems",
 		}
 	}
@@ -373,8 +373,8 @@ func checkNotifierInstalled(notifierProgram paths.Location) doctorItem {
 	if err != nil {
 		return doctorItem{
 			status: doctorAbsent,
-			text: fmt.Sprintf("desktop notifications: the notifier app is not installed at %s (%s). Notifications appear as those "+
-				"of Script Editor without the app. `make install` builds the app if Xcode's command line tools are installed",
+			text: fmt.Sprintf("The notifier app is missing from %s (%s). macOS will show notifications from Script Editor. "+
+				"Run `make install` to build the app if Xcode's command line tools are installed",
 				notifierProgram.Path, notifierProgram.ChosenBecause),
 		}
 	}
@@ -391,7 +391,7 @@ func checkAlertProgram(programPath string) doctorItem {
 	if err != nil {
 		return doctorItem{
 			status: doctorProblem,
-			text:   fmt.Sprintf("alert program %s cannot run, because %v", programPath, err),
+			text:   fmt.Sprintf("cannot run alert program %s: %v", programPath, err),
 		}
 	}
 	return doctorItem{
@@ -412,7 +412,7 @@ func checkSendmail(sendmailProgram string) doctorItem {
 	if err != nil {
 		return doctorItem{
 			status: doctorProblem,
-			text: fmt.Sprintf("alert mail cannot be sent, because the sendmail program %s cannot run: %v. "+
+			text: fmt.Sprintf("cannot send alert email using %s: %v. "+
 				"Set sendmail in *** General *** to the full path of a program such as msmtp", program, err),
 		}
 	}
@@ -478,7 +478,7 @@ func checkDaemonRunning(socketPath string, configurationPath string) []doctorIte
 	if status.ConfigurationPath != configurationPath {
 		items = append(items, doctorItem{
 			status: doctorAbsent,
-			text:   fmt.Sprintf("the daemon uses the configuration %s, while doctor checked %s", status.ConfigurationPath, configurationPath),
+			text:   fmt.Sprintf("The daemon uses %s. This check used %s.", status.ConfigurationPath, configurationPath),
 		})
 	}
 	return items

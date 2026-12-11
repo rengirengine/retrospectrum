@@ -12,19 +12,17 @@ import (
 
 const showUsage = `usage: retro show TARGET [options]
 
-This command draws the target's smoke chart in the terminal. The shade of a
-cell is the share of the period's pings at that latency. The median is drawn
-as a heavy line. Its color depends on the packet loss. Each digit under the
-times is the number of pings that the worst round near that time lost. Long
-windows are read from an archive whose rows are averages of several rounds.
-Their digits are the worst average per round, rounded up. A caption in
-sentences takes the place of a legend.
+The heavy line shows the target's median round-trip time. Darker shading
+means more pings had similar times. The line color indicates packet loss.
+Each digit below the time axis shows the maximum number of pings lost in one
+round near that time. For longer windows, the chart uses archived averages.
+Each digit then shows the highest nearby average loss per round, rounded up.
 
 options:
-  --last SPAN        window ending now (default 3h), such as 90m, 2d, 1w or 1y
-  --since TIME       window start instead of --last, such as yesterday, today,
-                     14:00, 2d (two days ago), 2024-12-05 or "2024-12-05 14:00"
-  --until TIME       window end (default now), in the formats of --since
+  --last SPAN        window length (default 3h), such as 90m, 2d, 1w or 1y
+  --since TIME       set the start time, overriding --last. Examples include today,
+                     yesterday, 14:00, 2d (two days ago), 2024-12-05 or "2024-12-05 14:00"
+  --until TIME       set the end time (default now) using the same formats as --since
   --width N          columns of the plot (by default, the value of COLUMNS
                      minus 16, or 72)
   --height N         approximate number of rows (default 12)
@@ -59,9 +57,9 @@ func runShow(invocation *invocation, arguments []string) int {
 	}
 	step, inProgress := findStepInProgress(configuration.DataFilePath(target), series, options.windowStart, options.windowEnd)
 	if inProgress {
-		fmt.Fprintf(invocation.stdout, "%s does not have a completed step in this window yet. Its latest round ran at %s. That round is "+
-			"in the step that ends at %s. The chart contains that step after the first round that follows this time "+
-			"(run `retro status` to see the latest rounds).\n",
+		fmt.Fprintf(invocation.stdout, "The latest round for %s ran at %s. Its measurement interval ends at %s. "+
+			"The chart will show this interval after the first round following its end. "+
+			"Run `retro status` to see the latest rounds.\n",
 			target.Identifier, localClock(step.latestRoundUnixSeconds), localClock(step.stepEndUnixSeconds))
 		return exitSuccess
 	}

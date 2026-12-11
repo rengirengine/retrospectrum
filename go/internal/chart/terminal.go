@@ -422,7 +422,7 @@ func (renderer *terminalRenderer) writeLostPings() {
 // in the default color. The caption describes the line, the smoke and the
 // lost pings, together with the statistics of the window and the probe.
 func (renderer *terminalRenderer) writeCaption() {
-	smoke := "The smoke around it is the spread of all pings, darker where more pings had similar times."
+	smoke := "The smoke around the line shows the spread of ping times. Darker areas indicate more pings with similar times."
 	paragraphs := renderer.summary.captionParagraphs(smoke, renderer.marks, renderer.useColor,
 		renderer.options.ProbeName, renderer.options.ProbeStepSeconds)
 	for _, sentences := range paragraphs {

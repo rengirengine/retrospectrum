@@ -40,8 +40,7 @@ defmodule Retrospectrumd.Notifier do
           {:error, message} ->
             record_event.(
               "notification_failed",
-              "The notification \"#{Notification.title(notification)}\" could not be delivered to " <>
-                "#{describe_recipient(recipient)}: #{message}.",
+              "Couldn't send \"#{Notification.title(notification)}\" to #{describe_recipient(recipient)}: #{message}.",
               %{
                 alert_name: notification.alert_name,
                 target_identifier: notification.target_identifier,
@@ -110,7 +109,7 @@ defmodule Retrospectrumd.Notifier do
 
     case Keyword.get(options, :mail_directory) do
       nil ->
-        {:error, "the daemon does not have a state directory for the message file"}
+        {:error, "sending mail requires a daemon state directory"}
 
       mail_directory ->
         sendmail(mail_settings.sendmail_program, message, mail_directory, timeout_milliseconds, environment(options))
@@ -177,7 +176,7 @@ defmodule Retrospectrumd.Notifier do
   # notify-send is part of libnotify. Debian and Ubuntu package it as
   # libnotify-bin.
   defp describe_missing_desktop_program("notify-send") do
-    "notify-send is not installed (install the package libnotify-bin on Debian and Ubuntu, or libnotify on other systems)"
+    "notify-send is missing. Install libnotify-bin on Debian or Ubuntu, or libnotify on other systems"
   end
 
   defp describe_missing_desktop_program(program) do

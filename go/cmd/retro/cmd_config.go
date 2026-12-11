@@ -21,11 +21,11 @@ import (
 const configUsage = `usage: retro config SUBCOMMAND [options]
 
 subcommands:
-  check   [--config FILE] [--strict]  list the problems with their file:line
+  check   [--config FILE] [--strict]  list problems with file names and line numbers
   explain [--config FILE] [TARGET...] print the effective settings of each
                                       TARGET (or of all targets) with their
                                       origins
-  paths                               print the file paths and their reasons
+  paths                               show the paths retro uses and why
   init    [--config FILE]             write a commented starter configuration
 
 TARGET may be an identifier (Internet.Cloudflare), a path
@@ -34,32 +34,30 @@ unambiguous.`
 
 const configCheckUsage = `usage: retro config check [--config FILE] [--strict]
 
-This command reads the configuration and lists its problems with their
-file and line. Warnings concern settings that retrospectrum ignores or
-cannot verify, such as alert programs that do not exist yet. The --strict
-option makes unknown variables errors instead of warnings. The exit status
-is 1 when the configuration contains errors.`
+Check the configuration and list each problem with its file and line
+number. Warnings identify settings that retro ignores or cannot verify,
+such as a path to an alert program that does not exist yet. Use --strict
+to treat unknown variables as errors. The command exits with status 1 if
+it finds any errors.`
 
 const configExplainUsage = `usage: retro config explain [--config FILE] [TARGET...]
 
-This command prints the effective settings of each TARGET, or of all
-targets, with the file and line of each value. It also prints the settings
-of the target's probe, its data file with the archives, and its alerts.
+Show the effective settings for each named target and where those settings
+come from. The output includes the probe settings, data file, archives and
+alerts. Omit TARGET to show all targets.
 
-TARGET may be an identifier (Internet.Cloudflare), a path
-(/Internet/Cloudflare) or the section name (Cloudflare) if that name is
-unambiguous.`
+Identify a target by its full name (Internet.Cloudflare), its path
+(/Internet/Cloudflare) or a unique section name (Cloudflare).`
 
 const configPathsUsage = `usage: retro config paths
 
-This command prints the paths of the files and directories that
-retrospectrum uses. Each path is printed with its state and the reason why
-retrospectrum chose it.`
+List the files and directories retro uses. Each entry shows the path,
+whether it exists and how retro selected it.`
 
 const configInitUsage = `usage: retro config init [--config FILE]
 
-This command writes a starter configuration with comments on its settings.
-It does not overwrite an existing file.`
+Create a starter configuration with comments explaining the settings.
+The destination must be a new file.`
 
 // configSubcommands returns the subcommands of `retro config`.
 func configSubcommands() []command {
@@ -106,7 +104,7 @@ func parseConfigCheckOptions(invocation *invocation, arguments []string) (config
 	strict := flagSet.Bool("strict", false, "")
 	positionals, problem := parseFlags(flagSet, arguments)
 	if problem == nil && len(positionals) > 0 {
-		problem = newUsageProblem("config check does not take arguments, but got %q (give the file with --config FILE)", positionals)
+		problem = newUsageProblem("config check does not take positional arguments (%s). Specify the file with --config FILE", quotedArguments(positionals))
 	}
 	if problem != nil {
 		return configCheckOptions{}, problem
@@ -124,7 +122,7 @@ func printConfigurationCheck(invocation *invocation, configurationPath string, c
 	for _, warning := range configuration.Warnings {
 		fmt.Fprintln(invocation.stdout, warning.WarningString())
 	}
-	fmt.Fprintf(invocation.stdout, "The configuration file %s is valid. It contains %s, %s in use and %s. The data is stored in %s.\n",
+	fmt.Fprintf(invocation.stdout, "The configuration file %s is valid. It contains %s, uses %s and defines %s. Measurements are stored in %s.\n",
 		configurationPath,
 		plural(len(configuration.MeasuredTargets()), "measured target"),
 		plural(countProbesInUse(configuration), "probe"),
@@ -356,13 +354,17 @@ func runConfigInit(invocation *invocation, arguments []string) int {
 	}
 	err := writeNewFile(options.configurationPath, starterConfiguration)
 	if errors.Is(err, fs.ErrExist) {
-		return printFailure(invocation, "%s already exists and was not overwritten (check it with `retro config check`)", options.configurationPath)
+		return printFailure(invocation, "%s already exists. To validate it, use `retro config check` with the same configuration path", options.configurationPath)
 	}
 	if err != nil {
 		return printFailure(invocation, "%v", err)
 	}
-	fmt.Fprintf(invocation.stdout, "The starter configuration was written to %s.\nCheck it with `retro config check`. Then start the daemon with `retro start`.\n",
-		options.configurationPath)
+	fmt.Fprintf(invocation.stdout, "Created the starter configuration at %s.\n", options.configurationPath)
+	if options.configurationPath == invocation.paths.ConfigurationFile.Path {
+		fmt.Fprintln(invocation.stdout, "Run `retro config check` to validate it, then `retro start` to begin measuring.")
+	} else {
+		fmt.Fprintln(invocation.stdout, "Use the same --config argument with `retro config check` and `retro start`.")
+	}
 	return exitSuccess
 }
 

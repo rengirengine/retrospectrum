@@ -56,54 +56,54 @@ defmodule Retrospectrumd.Notification do
         }
 
   @doc """
-  Returns the title, for example "packetloss raised for
-  Internet.Cloudflare", or "Test of packetloss for Internet.Cloudflare" for
-  a test notification.
+  Returns the title, for example "packetloss triggered on Internet.Cloudflare".
   """
   @spec title(t()) :: String.t()
   def title(%__MODULE__{test: true} = notification) do
-    "Test of #{notification.alert_name} for #{notification.target_identifier}"
+    "Delivery test for #{notification.alert_name} on #{notification.target_identifier}"
+  end
+
+  def title(%__MODULE__{transition: :raised} = notification) do
+    "#{notification.alert_name} triggered on #{notification.target_identifier}"
   end
 
   def title(%__MODULE__{} = notification) do
-    "#{notification.alert_name} #{notification.transition} for #{notification.target_identifier}"
+    "#{notification.alert_name} #{notification.transition} on #{notification.target_identifier}"
   end
 
   @doc "Returns one line of text for a desktop notification."
   @spec short_text(t()) :: String.t()
   def short_text(%__MODULE__{test: true} = notification) do
-    "This notification tests the delivery of the alert #{notification.alert_name} " <>
-      "for #{describe_target(notification)}."
+    "This test leaves alerts for #{describe_host(notification)} unchanged."
   end
 
   def short_text(%__MODULE__{removed_from_configuration: true} = notification) do
-    "The reloaded configuration no longer applies the alert to #{describe_target(notification)}." <>
+    "The configuration no longer uses this alert for #{describe_host(notification)}." <>
       describe_active_time(notification)
   end
 
   def short_text(%__MODULE__{} = notification) do
-    describe_latest_round(notification, describe_target(notification)) <> describe_active_time(notification)
+    describe_latest_round(notification, describe_host(notification)) <> describe_active_time(notification)
   end
 
   @doc """
   Returns the description of the event that the daemon records for the
-  notification, for example "The alert packetloss was raised.
-  Internet.Cloudflare (1.1.1.1) had a packet loss of 15% in the latest
-  round."
+  notification, for example "packetloss triggered on Internet.Cloudflare.
+  15% packet loss to 1.1.1.1."
   """
   @spec event_description(t()) :: String.t()
   def event_description(%__MODULE__{} = notification) do
-    describe_alert_transition(notification) <> " " <> short_text(notification)
+    title(notification) <> ". " <> short_text(notification)
   end
 
-  @doc "Returns the full text for mail."
+  @doc "Returns the mail body. The subject identifies the alert and target."
   @spec long_text(t()) :: String.t()
   def long_text(%__MODULE__{} = notification) do
     alert_lines = [
-      describe_transition(notification) <> describe_active_time(notification),
+      short_text(notification),
+      "Time: #{Clock.local_time(notification.occurred_at_unix_seconds)}",
       "",
-      "Target: #{describe_target(notification)}",
-      "Alert: #{notification.alert_name}, #{describe_alert_type(notification.alert_type)} with pattern #{notification.pattern}",
+      "#{pattern_label(notification.alert_type)}: #{notification.pattern}",
       notification.pattern_explanation
     ]
 
@@ -114,16 +114,7 @@ defmodule Retrospectrumd.Notification do
         ["Comment: #{notification.comment}"]
       end
 
-    history_lines = [
-      "",
-      "Packet loss, oldest round first: " <> join(notification.loss_percent_history, &percent/1, "unknown"),
-      "Median round-trip time, oldest round first: " <>
-        join(notification.median_milliseconds_history, &milliseconds/1, "unknown"),
-      "",
-      "Time: #{Clock.local_time(notification.occurred_at_unix_seconds)}"
-    ]
-
-    Enum.join(alert_lines ++ comment_lines ++ history_lines, "\n")
+    Enum.join(alert_lines ++ comment_lines ++ [""] ++ history_lines(notification), "\n")
   end
 
   @doc """
@@ -191,20 +182,22 @@ defmodule Retrospectrumd.Notification do
 
   # ------------------------------------------------------------ internals
 
-  # Describes the target with its host in parentheses, as in
-  # "Internet.Cloudflare (1.1.1.1)". The address of the router follows
-  # `_gateway`, as in "Local.Gateway (_gateway, 192.168.1.1)".
-  defp describe_target(%__MODULE__{host: "_gateway", probed_address: probed_address} = notification)
+  defp describe_host(%__MODULE__{host: "_gateway", probed_address: probed_address})
        when probed_address not in [nil, ""] do
-    "#{notification.target_identifier} (_gateway, #{probed_address})"
+    "_gateway (#{probed_address})"
   end
 
-  defp describe_target(%__MODULE__{} = notification) do
-    "#{notification.target_identifier} (#{notification.host})"
+  defp describe_host(%__MODULE__{} = notification) do
+    notification.host
   end
 
-  defp describe_alert_type("loss"), do: "a packet loss alert"
-  defp describe_alert_type("rtt"), do: "a round-trip time alert"
+  defp pattern_label("loss") do
+    "Packet loss pattern"
+  end
+
+  defp pattern_label("rtt") do
+    "Median round-trip time pattern"
+  end
 
   # Returns a sentence about the time for which a cleared alert was
   # active, preceded by a space, or an empty string when the time is
@@ -212,60 +205,38 @@ defmodule Retrospectrumd.Notification do
   defp describe_active_time(%__MODULE__{transition: :cleared, active_since_unix_seconds: since} = notification)
        when is_integer(since) do
     active_seconds = max(notification.occurred_at_unix_seconds - since, 0)
-    " The alert was active for #{Clock.describe_duration(active_seconds)}."
+    " Active for #{Clock.describe_duration(active_seconds)}."
   end
 
   defp describe_active_time(%__MODULE__{}) do
     ""
   end
 
-  # Describes the packet loss or the median round-trip time of the latest
-  # round, depending on the type of the alert. `target` is the target
-  # identifier with the host in parentheses.
-  defp describe_latest_round(%__MODULE__{alert_type: "loss"} = notification, target) do
+  defp describe_latest_round(%__MODULE__{alert_type: "loss"} = notification, host) do
     case List.last(notification.loss_percent_history) do
-      nil -> "The packet loss of #{target} in the latest round is unknown."
-      value -> "#{target} had a packet loss of #{percent(value)} in the latest round."
+      nil -> "No packet loss reading for #{host}."
+      value -> "#{percent(value)} packet loss to #{host}."
     end
   end
 
-  defp describe_latest_round(%__MODULE__{} = notification, target) do
-    case List.last(notification.median_milliseconds_history) do
-      nil -> "All pings to #{target} were lost in the latest round. Its median round-trip time is unknown."
-      value -> "#{target} had a median round-trip time of #{milliseconds(value)} in the latest round."
+  defp describe_latest_round(%__MODULE__{} = notification, host) do
+    case {List.last(notification.median_milliseconds_history), List.last(notification.loss_percent_history)} do
+      {nil, loss} when loss == 100 -> "No replies from #{host}."
+      {nil, _loss} -> "No round-trip time reading for #{host}."
+      {value, _loss} -> "Median round-trip time to #{host} was #{milliseconds(value)}."
     end
   end
 
-  defp describe_alert_transition(%__MODULE__{transition: :raised} = notification) do
-    "The alert #{notification.alert_name} was raised."
+  defp history_lines(%__MODULE__{loss_percent_history: [], median_milliseconds_history: []}) do
+    ["No recent rounds."]
   end
 
-  defp describe_alert_transition(%__MODULE__{transition: :cleared} = notification) do
-    "The alert #{notification.alert_name} was cleared."
-  end
-
-  defp describe_alert_transition(%__MODULE__{transition: :matched} = notification) do
-    "The pattern of the alert #{notification.alert_name} matched."
-  end
-
-  defp describe_transition(%__MODULE__{test: true}) do
-    "This message tests the delivery of the alert. The alert was not raised."
-  end
-
-  defp describe_transition(%__MODULE__{removed_from_configuration: true}) do
-    "The alert was cleared, because the reloaded configuration no longer applies it to this target."
-  end
-
-  defp describe_transition(%__MODULE__{transition: :raised}) do
-    "The alert was raised, because its pattern matches the latest rounds."
-  end
-
-  defp describe_transition(%__MODULE__{transition: :cleared}) do
-    "The alert was cleared, because its pattern no longer matches the latest rounds."
-  end
-
-  defp describe_transition(%__MODULE__{transition: :matched}) do
-    "The pattern of the alert matched the latest rounds."
+  defp history_lines(%__MODULE__{} = notification) do
+    [
+      "Recent rounds (oldest first)",
+      "Packet loss: " <> join(notification.loss_percent_history, &percent/1, "unknown"),
+      "Median round-trip time: " <> join(notification.median_milliseconds_history, &milliseconds/1, "unknown")
+    ]
   end
 
   defp edge_trigger_arguments(%__MODULE__{edge_triggered: false}) do

@@ -1,19 +1,17 @@
 # retrospectrumd's local API
 
-retrospectrumd serves HTTP/1.1 on a Unix socket. Its default path is
-`~/.local/state/retrospectrum/retrospectrumd.sock`. You can print the
-path with `retro config paths`.
-
-The daemon listens on the network only when you start it with a TCP
-address for `GET /metrics` (see [GET /metrics](#get-metrics)). The Unix
-socket has the mode 0600.
+retrospectrumd serves HTTP/1.1 on a Unix socket with mode 0600.
+`retro config paths` prints its path. The daemon can also serve
+[GET /metrics](#get-metrics) on TCP.
 
 The commands `retro status`, `retro reload`, `retro stop` and
 `retro alerts send-test` call this API. Other commands, such as `retro start`
-and `retro report`, also read the status when the daemon runs. You can also call it with curl.
+and `retro report`, also read the status when the daemon runs. Use curl
+to read the status as JSON through the Unix socket.
 
 ```sh
-curl --unix-socket ~/.local/state/retrospectrum/retrospectrumd.sock http://retrospectrumd/v1/status
+curl --unix-socket "${XDG_STATE_HOME:-$HOME/.local/state}/retrospectrum/retrospectrumd.sock" \
+  http://localhost/v1/status
 ```
 
 Responses are JSON, except for `/metrics`. Error responses contain an
@@ -39,21 +37,21 @@ targets.
   "started_at_iso8601": "2023-11-14T22:13:20Z",
   "configuration_path": "/Users/me/.config/retrospectrum/config",
   "metrics_address": "127.0.0.1:9375",
-  "measured_target_count": 2,
+  "measured_target_count": 1,
   "probes": [
     {"probe_name": "ICMP", "probe_type": "ICMP", "step_seconds": 300, "offset_seconds": 150,
-     "pings_per_round": 20, "target_count": 2, "next_round_unix_seconds": 1700002650,
+     "pings_per_round": 20, "target_count": 1, "next_round_unix_seconds": 1700002650,
      "round_in_progress": false, "rounds_completed": 7,
      "last_round": {"started_at_unix_seconds": 1700002350, "finished_at_unix_seconds": 1700002370,
                     "succeeded": true, "error_message": null}}
   ],
   "targets": [
     {"target_identifier": "Internet.Cloudflare", "host": "1.1.1.1", "probe_name": "ICMP",
-     "last_round_unix_seconds": 1700002370, "last_round_iso8601": "2023-11-14T22:52:50Z",
+     "last_round_unix_seconds": 1700002350, "last_round_iso8601": "2023-11-14T22:52:30Z",
      "median_round_trip_time_milliseconds": 12.34, "packet_loss_percent": 5,
      "probed_address": "1.1.1.1", "error_message": "", "active_alert_names": ["packetloss"],
-     "active_alerts": [{"alert_name": "packetloss", "raised_at_unix_seconds": 1700002370,
-                        "raised_at_iso8601": "2023-11-14T22:52:50Z"}]}
+     "active_alerts": [{"alert_name": "packetloss", "raised_at_unix_seconds": 1700002350,
+                        "raised_at_iso8601": "2023-11-14T22:52:30Z"}]}
   ],
   "last_wake": {"woke_at_unix_seconds": 1700001020, "slept_seconds": 420}
 }
@@ -61,9 +59,10 @@ targets.
 
 Targets that have not been measured since the daemon or its worker last
 started have `null` in their round fields. Likewise, `last_wake` is `null`
-until the computer has slept since then. The probes also count
-`rounds_completed` from that time. `metrics_address` is `null` unless the
-daemon was started with `--metrics-address`.
+until the computer has slept since then. Each probe counts
+`rounds_completed` from the start of its runner, including after a reload.
+`metrics_address` is `null` unless the daemon was started with
+`--metrics-address`.
 
 `daemon_version` is the version of the running daemon. `worker_version` is
 the version of its Go worker. Both remain the versions of the old programs
@@ -89,8 +88,15 @@ The daemon responds to a successful reload with `200` and a body of this
 form.
 
 ```json
-{"reloaded": true, "configuration_path": ..., "measured_target_count": 3, "probe_count": 1, "warnings": [...],
- "added_target_identifiers": ["Local.Again"], "removed_target_identifiers": []}
+{
+  "reloaded": true,
+  "configuration_path": "/Users/me/.config/retrospectrum/config",
+  "measured_target_count": 2,
+  "probe_count": 1,
+  "warnings": [],
+  "added_target_identifiers": ["Internet.Google"],
+  "removed_target_identifiers": []
+}
 ```
 
 `added_target_identifiers` and `removed_target_identifiers` compare the
@@ -122,10 +128,10 @@ recipients of the targets that use it. Each recipient receives one
 notification. The recipients in the `to` list receive the notification
 of the first target that uses the alert. The `alertee` recipients of a
 target receive the notification of that target. Alerts that are not used
-by any target are not tested. The title of a test
-notification starts with "Test of", as in "Test of packetloss for
-Internet.Cloudflare". Alert programs receive the usual arguments and the
-environment variable `RETROSPECTRUM_ALERT_TEST=1`.
+by any target are not tested. A test notification has a title such as
+"Delivery test for packetloss on Internet.Cloudflare". Alert programs
+receive the usual arguments and the environment variable
+`RETROSPECTRUM_ALERT_TEST=1`.
 
 The daemon responds with `200` and one entry for each delivery.
 
@@ -144,8 +150,8 @@ The daemon responds with `200` and one entry for each delivery.
 `recipient` is written as in the configuration: `notification`, an
 email address, or `|` followed by the path of a program.
 `recipient_kind` is `desktop_notification`, `email` or `program`. The
-list is empty when the targets do not use any alert that has recipients. A delivery fails
-when it does not finish within 90 seconds. The daemon runs at most 8
+list is empty when the targets do not use any alert that has recipients.
+A delivery fails when it does not finish within 90 seconds. The daemon runs at most 8
 deliveries at a time. Therefore, the response can take several minutes
 when many deliveries hang. `retro alerts send-test` waits up to 10
 minutes for it.
@@ -180,7 +186,7 @@ retrospectrum_median_round_trip_time_seconds{target="Internet.Cloudflare"} 0.012
 retrospectrum_packet_loss_ratio{target="Internet.Cloudflare"} 0.05
 # HELP retrospectrum_last_round_timestamp_seconds Unix time of the latest round of the target.
 # TYPE retrospectrum_last_round_timestamp_seconds gauge
-retrospectrum_last_round_timestamp_seconds{target="Internet.Cloudflare"} 1700002370
+retrospectrum_last_round_timestamp_seconds{target="Internet.Cloudflare"} 1700002350
 # HELP retrospectrum_alert_active The value is 1 while the alert of the target is active.
 # TYPE retrospectrum_alert_active gauge
 retrospectrum_alert_active{target="Internet.Cloudflare",alert="packetloss"} 1
@@ -193,40 +199,13 @@ daemon or its worker last started have only the
 restored. `retrospectrum_alert_active` has a sample
 for each active alert and none for the other alerts.
 
-Prometheus cannot scrape Unix sockets. For this reason, the daemon can
-also serve `GET /metrics` on a TCP address. You pass the address to
-`retro start`.
-
-```sh
-retro start --metrics-address 127.0.0.1:9375
-```
-
-The daemon cannot be stopped or reloaded through that address, because
-it serves only `GET /metrics` there. Only a Prometheus server on the same
-computer can scrape the address 127.0.0.1. Prometheus servers on other
-computers can scrape the laptop as well if you deliberately choose
-0.0.0.0.
-
-`retro status` prints the address. Reloads do not change the address,
-because it is an option of `retro start` and not a setting in the
-configuration file. The service of `retro service install` receives the
-option from that command (`retro service install --metrics-address
-127.0.0.1:9375`). Add the option to the `retro start` command in the
-LaunchAgent or the systemd unit of `contrib/` if you use one of them.
-
-Then add one target to the scrape configuration of Prometheus.
-
-```yaml
-scrape_configs:
-  - job_name: retrospectrum
-    static_configs:
-      - targets: ["127.0.0.1:9375"]
-```
+See [Prometheus](DAEMON.md#prometheus) to enable the TCP listener and
+configure a scrape job.
 
 ## Events
 
-The daemon appends all events to
-`~/.local/state/retrospectrum/events.jsonl`. The daemon renames the file
+The daemon appends all events to `events.jsonl` in the
+[state directory](CONFIGURATION.md#file-locations). The daemon renames the file
 to `events.jsonl.1` and starts a new file when the file reaches 4 MiB.
 `retro events` reads both files, even when the daemon is not running.
 Events have the fields `occurred_at_unix_seconds`, `occurred_at_iso8601`,
@@ -271,3 +250,5 @@ Some kinds have additional fields.
   `POST /v1/reload`.
 * `configuration_warning` records each warning of the configuration at
   the start and at each reload.
+
+[Documentation](README.md)

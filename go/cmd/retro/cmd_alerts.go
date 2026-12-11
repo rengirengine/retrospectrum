@@ -21,10 +21,10 @@ import (
 const alertsUsage = `usage: retro alerts SUBCOMMAND [options]
 
 subcommands:
-  list [--config FILE]                     the alerts in plain English and the
-                                           targets that use them
-  explain [--type loss|rtt] PATTERN|NAME   a pattern (or a configured alert) in
-                                           plain English
+  list [--config FILE]                     list alerts and the targets that
+                                           use them
+  explain [--type loss|rtt] PATTERN|NAME   explain a pattern or named alert
+                                           in plain English
   test --pattern P --history H [--type T] [--complete-since-start]
                                            check a pattern against a history,
                                            oldest first, such as "0,5,U,20"
@@ -35,39 +35,38 @@ subcommands:
 Thresholds in loss patterns are percentages of packet loss (>10%).
 Thresholds in rtt patterns are median round-trip times in milliseconds
 (>100). Patterns can also contain U for an unknown value, *N* for up to N
-rounds with any value and ==S for the start of measuring. Patterns that
+rounds with any value and ==S for the start of measurements. Patterns that
 contain % are loss patterns. All other patterns are rtt patterns. The --type
 option overrides this rule.`
 
 const alertsListUsage = `usage: retro alerts list [--config FILE]
 
-This command prints each configured alert with its pattern in plain
-English, its recipients and the targets that use it.`
+List each configured alert, the conditions that trigger it, its recipients
+and the targets that use it.`
 
 const alertsExplainUsage = `usage: retro alerts explain [--type loss|rtt] [--config FILE] PATTERN|NAME
 
-This command prints a pattern, or the pattern of the configured alert NAME,
-in plain English. Patterns that contain % are loss patterns. All other
-patterns are rtt patterns. The --type option overrides this rule.`
+Explain a pattern or a named alert in plain English. By default, a pattern
+with a percent sign uses packet loss. Other patterns use median round-trip
+time. Set --type to choose the quantity explicitly.`
 
 const alertsTestUsage = `usage: retro alerts test --pattern P --history H [--type loss|rtt] [--complete-since-start]
 
-This command checks whether the pattern P matches the history H. The
-history lists the values of the rounds, oldest first, such as "0,5,U,20".
-U is an unknown value. Add --complete-since-start when the history starts
-with the first round after measuring started. Patterns that start with ==S
-match only with this option.`
+Check whether pattern P matches history H. Enter one value per round,
+oldest first, as in "0,5,U,20". Use U for an unknown value. If the history
+includes every round since measurements began, add --complete-since-start.
+Patterns beginning with ==S require this option.`
 
 const alertsSendTestUsage = `usage: retro alerts send-test [ALERT]
 
-This command asks the running daemon to send a test message to each
-recipient of ALERT, or of all alerts. The recipients include the alertees
-of the targets that use the alert. Desktop notifications and mail are
-marked as tests. Programs receive the usual arguments of the alert. Their
-environment variable RETROSPECTRUM_ALERT_TEST is set to 1. The command
-prints the result of each delivery. Its exit status is 1 when a delivery
-failed. Use it to check that notifications appear, that mail arrives and
-that alert programs work.`
+Ask the daemon to send a test message to each recipient of ALERT. Omit
+ALERT to test all alerts. Recipients include those configured on the
+targets that use each alert.
+
+Desktop notifications and email identify the message as a test. Alert
+programs receive their usual arguments with RETROSPECTRUM_ALERT_TEST=1 in
+their environment. The command shows each delivery result and exits with
+status 1 if any delivery fails.`
 
 // alertsSubcommands returns the subcommands of `retro alerts`.
 func alertsSubcommands() []command {
@@ -97,7 +96,7 @@ func runAlertsList(invocation *invocation, arguments []string) int {
 		return printConfigurationError(invocation, err)
 	}
 	if len(configuration.Alerts.Order) == 0 {
-		fmt.Fprintln(invocation.stdout, "The configuration does not contain any alerts.")
+		fmt.Fprintln(invocation.stdout, "No alerts are configured.")
 		return exitSuccess
 	}
 	for _, alertName := range configuration.Alerts.Order {
@@ -145,7 +144,7 @@ func printAlert(invocation *invocation, alertName string, alert *config.AlertDef
 	fmt.Fprintf(invocation.stdout, "%s (%s): %s\n", alertName, alert.Type, alert.Pattern.Source)
 	fmt.Fprintf(invocation.stdout, "  %s\n", alert.Pattern.Explain())
 	if alert.Recipients == "" {
-		fmt.Fprintln(invocation.stdout, "  recipients: none (only the alertees of its targets are notified)")
+		fmt.Fprintln(invocation.stdout, "  recipients: only recipients listed in each target's alertee setting")
 	} else {
 		fmt.Fprintf(invocation.stdout, "  recipients: %s\n", alert.Recipients)
 	}
@@ -243,11 +242,11 @@ func runAlertsTest(invocation *invocation, arguments []string) int {
 		Values:             historyValues,
 		CompleteSinceStart: options.completeSinceStart,
 	}
-	matches := "no"
+	result := "The pattern does not match this history."
 	if pattern.Matches(history) {
-		matches = "yes"
+		result = "The pattern matches this history."
 	}
-	fmt.Fprintf(invocation.stdout, "%s\nhistory (oldest first): %s\nmatches: %s\n", pattern.Explain(), options.historyText, matches)
+	fmt.Fprintf(invocation.stdout, "%s\nHistory (oldest first): %s\n%s\n", pattern.Explain(), options.historyText, result)
 	return exitSuccess
 }
 
@@ -302,9 +301,9 @@ func patternKind(patternType string, patternSource string) (alertpattern.Kind, s
 		return alertpattern.Kind(patternType), ""
 	}
 	if strings.Contains(patternSource, "%") {
-		return alertpattern.KindPacketLossPercent, "(type loss, inferred because the pattern contains %)"
+		return alertpattern.KindPacketLossPercent, "The percent sign identifies this as a packet loss pattern."
 	}
-	return alertpattern.KindMedianRoundTripTimeMilliseconds, "(type rtt, inferred because the pattern does not contain %)"
+	return alertpattern.KindMedianRoundTripTimeMilliseconds, "Patterns without a percent sign use median round-trip time by default."
 }
 
 // runAlertsSendTest asks the daemon to deliver a test message to the
@@ -323,21 +322,21 @@ func runAlertsSendTest(invocation *invocation, arguments []string) int {
 	}
 	// Programs and mail may take many seconds. The note goes to standard
 	// error, so that the output stays the same as without it.
-	fmt.Fprintln(invocation.stderr, "retro asks retrospectrumd to send the test messages. Each program or mail can take up to 90 seconds.")
+	fmt.Fprintln(invocation.stderr, "Sending test alerts. Each delivery can take up to 90 seconds.")
 	answer, err := newDaemonClient(invocation.paths.DaemonSocket.Path).sendTestAlerts(alertName)
 	var refusal *daemonRefusal
 	if errors.As(err, &refusal) && refusal.errorMessage != "" {
-		return printFailure(invocation, "the test messages were not sent: %s", refusal.errorMessage)
+		return printFailure(invocation, "couldn't send test alerts: %s", refusal.errorMessage)
 	}
 	if err != nil {
 		return printFailure(invocation, "%v", err)
 	}
 	if len(answer.Deliveries) == 0 && alertName != "" {
-		fmt.Fprintf(invocation.stdout, "Neither the alert %s nor the targets that use it have recipients.\n", alertName)
+		fmt.Fprintf(invocation.stdout, "No recipients for %s or its targets.\n", alertName)
 		return exitSuccess
 	}
 	if len(answer.Deliveries) == 0 {
-		fmt.Fprintln(invocation.stdout, "The targets of the daemon do not use alerts with recipients.")
+		fmt.Fprintln(invocation.stdout, "No alert recipients for any target.")
 		return exitSuccess
 	}
 	return printTestDeliveries(invocation, answer.Deliveries)
@@ -369,8 +368,7 @@ func printTestDeliveries(invocation *invocation, deliveries []testDelivery) int 
 		rows = append(rows, []string{delivery.AlertName, delivery.TargetIdentifier, delivery.Recipient, result})
 	}
 	failedCount := len(problems)
-	fmt.Fprintf(invocation.stdout, "retrospectrumd sent %s. %s\n\n", plural(len(deliveries), "test message"),
-		describeDeliveryOutcome(len(deliveries), failedCount))
+	fmt.Fprintf(invocation.stdout, "Sent %d of %s.\n\n", len(deliveries)-failedCount, plural(len(deliveries), "test alert"))
 	textfmt.Table(invocation.stdout, testDeliveryColumns, rows)
 	if failedCount == 0 {
 		fmt.Fprintf(invocation.stdout, "\nCheck that %s.\n", describeDeliveryChecks(deliveries))
@@ -380,29 +378,13 @@ func printTestDeliveries(invocation *invocation, deliveries []testDelivery) int 
 	return exitFailure
 }
 
-// describeDeliveryOutcome returns the sentence about the outcome of the
-// deliveries, such as "All of them were delivered."
-func describeDeliveryOutcome(sentCount int, failedCount int) string {
-	switch {
-	case sentCount == 1 && failedCount == 0:
-		return "It was delivered."
-	case sentCount == 1:
-		return "It was not delivered."
-	case failedCount == 0:
-		return "All of them were delivered."
-	case failedCount == sentCount:
-		return "None of them were delivered."
-	}
-	return fmt.Sprintf("%d of them could not be delivered.", failedCount)
-}
-
 // describeDeliveryChecks returns what the user should check after the
 // deliveries, such as "the notifications appeared and the mail arrived".
 func describeDeliveryChecks(deliveries []testDelivery) string {
 	checks := map[string]string{
 		"desktop_notification": "the notifications appeared",
 		"email":                "the mail arrived",
-		"program":              "the alert programs did what you expect",
+		"program":              "the alert programs ran as expected",
 	}
 	var sentences []string
 	for _, kind := range []string{"desktop_notification", "email", "program"} {

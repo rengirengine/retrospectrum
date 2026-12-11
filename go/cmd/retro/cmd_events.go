@@ -21,28 +21,23 @@ import (
 
 const eventsUsage = `usage: retro events [--last SPAN] [--target TARGET] [--kind KIND] [--follow] [--json]
 
-This command lists the events that the daemon recorded, oldest first. The
-events include raised and cleared alerts, periods in which the computer
-slept, restarts and configuration reloads. The command also works while the
-daemon is stopped, because it reads the event log directly. The daemon
-rotates the log at 4 MiB into events.jsonl.1. This command reads that file
-before the current log.
+List recorded events, oldest first, including alerts, sleep periods,
+daemon restarts and configuration reloads. You can read events even when
+the daemon is stopped. When the log reaches 4 MiB, the daemon rotates it
+to events.jsonl.1. The command reads that file before the current log.
 
 options:
-  --last SPAN      events of the span that ends now (default 24h), such as
-                   90m, 7d or 1y
+  --last SPAN      show events from the last SPAN (default 24h), such as 90m or 7d
   --target TARGET  only the events of this target, such as Internet.Quad9 or
                    Quad9
-  --kind KIND      only the events of this kind, such as alert_raised, or of
-                   the kinds that start with KIND_, such as alert or
-                   configuration. The option may be repeated. KIND may also
-                   be a comma-separated list
+  --kind KIND      filter by event kind (alert_raised) or prefix (alert matches
+                   alert_raised and alert_cleared). Repeat --kind or separate
+                   values with commas
   --follow         keep running and print each new event when the daemon
                    records it, until you press Ctrl-C
   --json           a JSON document, or with --follow one JSON object per line
 
-The kinds of events are ` + "`" + `daemon_started` + "`" + `, ` + "`" + `alert_raised` + "`" + ` and the
-others that docs/API.md lists.`
+See docs/API.md for the full list of event kinds.`
 
 // maximumEventLineBytes is the longest line of the event log that `retro
 // events` can read. Its limit of 1 MiB is far longer than any event that
@@ -138,17 +133,19 @@ func runEvents(invocation *invocation, arguments []string) int {
 	}
 	eventLogPath := invocation.paths.EventLogFile.Path
 	sinceUnixSeconds := time.Now().Add(-time.Duration(options.lastSpanSeconds) * time.Second).Unix()
-	events, offsetBytes, err := readRotatedEvents(eventLogPath, sinceUnixSeconds)
+	follower := &eventLogFollower{path: eventLogPath}
+	defer follower.close()
+	events, err := follower.readHistory(sinceUnixSeconds)
 	missing := errors.Is(err, os.ErrNotExist)
 	if err != nil && !missing {
 		return printFailure(invocation, "%v", err)
 	}
 	events = options.filter.selectEvents(events)
 	if options.follow {
-		return followEvents(invocation, eventLogPath, events, offsetBytes, options, nil)
+		return followEvents(invocation, follower, events, options, nil)
 	}
 	if missing && !options.outputJSON {
-		fmt.Fprintf(invocation.stdout, "The daemon has not recorded any events yet (%s does not exist).\n", eventLogPath)
+		fmt.Fprintf(invocation.stdout, "No event log found at %s.\n", eventLogPath)
 		return exitSuccess
 	}
 	if options.outputJSON {
@@ -174,7 +171,7 @@ func parseEventsOptions(arguments []string) (eventsOptions, *usageProblem) {
 		return eventsOptions{}, problem
 	}
 	if len(positionals) > 0 {
-		return eventsOptions{}, newUsageProblem("events does not take arguments, but got %q (use --target TARGET for the events of a target)", positionals)
+		return eventsOptions{}, newUsageProblem("events does not take positional arguments (%s). Use --target TARGET to filter by target", quotedArguments(positionals))
 	}
 	lastSpanSeconds, err := config.ParseTimeSpan(*lastSpan)
 	if err != nil {
@@ -188,7 +185,7 @@ func parseEventsOptions(arguments []string) (eventsOptions, *usageProblem) {
 				continue
 			}
 			if !isKnownEventKind(kind) {
-				return eventsOptions{}, newUsageProblem("--kind %s does not match a kind of event%s", kind, suggest.DidYouMean(kind, eventKindSpellings()))
+				return eventsOptions{}, newUsageProblem("unknown event kind %q%s", kind, suggest.DidYouMean(kind, eventKindSpellings()))
 			}
 			kindList = append(kindList, kind)
 		}
@@ -233,58 +230,68 @@ func rotatedEventLogPath(eventLogPath string) string {
 	return eventLogPath + ".1"
 }
 
-// readRotatedEvents reads the previous event log before the current one, so
-// that the events remain in order across a rotation. Either file may be
-// missing. The error is the one for the current log if both files are
-// missing. The offset is the number of bytes of the current log that were
-// read.
-func readRotatedEvents(eventLogPath string, sinceUnixSeconds int64) ([]map[string]any, int64, error) {
-	previousEvents, _, err := readEvents(rotatedEventLogPath(eventLogPath), sinceUnixSeconds)
-	previousMissing := errors.Is(err, os.ErrNotExist)
-	if err != nil && !previousMissing {
-		return nil, 0, err
+// readHistory pins the current file before reading its predecessor. If the
+// daemon replaces it in the meantime, retry with the two retained logs.
+// Keep the current descriptor and any unfinished line for the first poll.
+func (follower *eventLogFollower) readHistory(sinceUnixSeconds int64) ([]map[string]any, error) {
+	for {
+		current, err := os.Open(follower.path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		follower.file = current
+		events, err := readPreviousEvents(rotatedEventLogPath(follower.path), sinceUnixSeconds)
+		previousMissing := errors.Is(err, os.ErrNotExist)
+		if err != nil && !previousMissing {
+			return nil, err
+		}
+		changed, err := follower.rotated()
+		if err != nil {
+			return nil, err
+		}
+		if changed {
+			follower.close()
+			continue
+		}
+		if current == nil {
+			if previousMissing {
+				return nil, os.ErrNotExist
+			}
+			return events, nil
+		}
+		currentEvents, partialLine, err := readEvents(current, sinceUnixSeconds)
+		follower.partialLine = partialLine
+		return append(events, currentEvents...), err
 	}
-	currentEvents, offsetBytes, err := readEvents(eventLogPath, sinceUnixSeconds)
-	if errors.Is(err, os.ErrNotExist) && !previousMissing {
-		return previousEvents, 0, nil
-	}
-	if err != nil {
-		return []map[string]any{}, 0, err
-	}
-	return append(previousEvents, currentEvents...), offsetBytes, nil
 }
 
-// readEvents reads the event log, which contains one JSON object per line,
-// oldest first. It returns the events that did not occur before
-// sinceUnixSeconds, and the number of bytes that it read. Lines that are
-// not JSON are skipped, while events without a time are always included.
-// The daemon may still be writing the last line when the log does not end
-// in a newline. readEvents neither returns nor counts that line, so that
-// --follow reads it after the daemon has finished it.
-func readEvents(eventLogPath string, sinceUnixSeconds int64) ([]map[string]any, int64, error) {
-	eventLog, err := os.Open(eventLogPath)
+func readPreviousEvents(path string, sinceUnixSeconds int64) ([]map[string]any, error) {
+	file, err := os.Open(path)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	// An error from Close is not important, because the log is only read.
-	defer eventLog.Close()
-	events := []map[string]any{}
-	var offsetBytes int64
+	defer file.Close()
+	events, _, err := readEvents(file, sinceUnixSeconds)
+	return events, err
+}
+
+// readEvents reads complete JSON lines and returns any unfinished last line.
+func readEvents(eventLog *os.File, sinceUnixSeconds int64) ([]map[string]any, []byte, error) {
+	var events []map[string]any
 	lineNumber := 0
 	reader := bufio.NewReader(eventLog)
 	for {
 		line, err := reader.ReadBytes('\n')
 		lineNumber++
 		if errors.Is(err, io.EOF) {
-			return events, offsetBytes, nil
+			return events, line, nil
 		}
 		if err != nil {
-			return nil, 0, fmt.Errorf("reading %s: %w", eventLogPath, err)
+			return nil, nil, fmt.Errorf("reading %s: %w", eventLog.Name(), err)
 		}
 		if len(line) > maximumEventLineBytes {
-			return nil, 0, fmt.Errorf("reading %s: line %d is longer than %d bytes", eventLogPath, lineNumber, maximumEventLineBytes)
+			return nil, nil, fmt.Errorf("reading %s: line %d is longer than %d bytes", eventLog.Name(), lineNumber, maximumEventLineBytes)
 		}
-		offsetBytes += int64(len(line))
 		event, isEvent := decodeEvent(line)
 		if !isEvent || eventOccurredBefore(event, sinceUnixSeconds) {
 			continue
@@ -304,19 +311,14 @@ func decodeEvent(line []byte) (map[string]any, bool) {
 // followEvents prints the events, and then each event that the daemon
 // appends to the event log, until stop is closed. A nil stop channel is
 // never closed. In that case, the command runs until it is interrupted.
-// offsetBytes is the number of bytes of the event log that the events were
-// read from. The command reads the rest of the old file and then the new
-// one when the daemon rotates the log.
-func followEvents(invocation *invocation, eventLogPath string, events []map[string]any, offsetBytes int64,
+func followEvents(invocation *invocation, follower *eventLogFollower, events []map[string]any,
 	options eventsOptions, stop <-chan struct{}) int {
 	for _, event := range events {
 		printFollowedEvent(invocation, event, options.outputJSON)
 	}
 	if !options.outputJSON {
-		fmt.Fprintf(invocation.stdout, "Waiting for new events in %s. Press Ctrl-C to stop.\n", eventLogPath)
+		fmt.Fprintf(invocation.stdout, "Waiting for new events in %s. Press Ctrl-C to stop.\n", follower.path)
 	}
-	follower := &eventLogFollower{path: eventLogPath, offsetBytes: offsetBytes}
-	defer follower.close()
 	ticker := time.NewTicker(followPollInterval)
 	defer ticker.Stop()
 	for {
@@ -355,7 +357,6 @@ func printFollowedEvent(invocation *invocation, event map[string]any, outputJSON
 // the daemon renamed during a rotation.
 type eventLogFollower struct {
 	path        string
-	offsetBytes int64    // the bytes of file that were read
 	file        *os.File // nil until the log exists
 	partialLine []byte   // the start of a line that the daemon is still writing
 }
@@ -365,52 +366,42 @@ type eventLogFollower struct {
 // read to its end.
 func (follower *eventLogFollower) readNewEvents() ([]map[string]any, error) {
 	if follower.file == nil {
-		err := follower.open()
+		file, err := os.Open(follower.path)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, err
 		}
+		follower.file = file
+	}
+	// Check before reading so an append and rename just after EOF cannot
+	// hide the last event. The next poll will drain the renamed log.
+	rotated, err := follower.rotated()
+	if err != nil {
+		return nil, err
 	}
 	events, err := follower.readToEnd()
 	if err != nil {
 		return nil, err
 	}
-	if !follower.rotated() {
+	if !rotated {
 		return events, nil
 	}
 	// The daemon renamed the file that is open, and the remaining lines of
 	// that file have been read. The next lines are in the new log.
 	follower.close()
-	follower.offsetBytes = 0
 	follower.partialLine = nil
 	newEvents, err := follower.readNewEvents()
 	return append(events, newEvents...), err
 }
 
-// open opens the event log at the offset that has been read.
-func (follower *eventLogFollower) open() error {
-	file, err := os.Open(follower.path)
-	if err != nil {
-		return err
-	}
-	_, err = file.Seek(follower.offsetBytes, io.SeekStart)
-	if err != nil {
-		file.Close()
-		return fmt.Errorf("cannot read %s: %w", follower.path, err)
-	}
-	follower.file = file
-	return nil
-}
-
-// readToEnd reads the complete lines that follow the offset.
+// readToEnd reads newly appended bytes, keeping any unfinished line.
 func (follower *eventLogFollower) readToEnd() ([]map[string]any, error) {
 	data, err := io.ReadAll(follower.file)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", follower.path, err)
 	}
-	follower.offsetBytes += int64(len(data))
 	data = append(follower.partialLine, data...)
 	lastNewline := bytes.LastIndexByte(data, '\n')
 	follower.partialLine = slices.Clone(data[lastNewline+1:])
@@ -425,17 +416,22 @@ func (follower *eventLogFollower) readToEnd() ([]map[string]any, error) {
 
 // rotated returns true if the path of the event log no longer refers to
 // the open file.
-func (follower *eventLogFollower) rotated() bool {
-	openInformation, err := follower.file.Stat()
-	if err != nil {
-		return false
+func (follower *eventLogFollower) rotated() (bool, error) {
+	pathInfo, err := os.Stat(follower.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return follower.file != nil, nil
 	}
-	pathInformation, err := os.Stat(follower.path)
 	if err != nil {
-		// The daemon has renamed the log but has not created a new one yet.
-		return false
+		return false, err
 	}
-	return !os.SameFile(openInformation, pathInformation)
+	if follower.file == nil {
+		return true, nil
+	}
+	openInfo, err := follower.file.Stat()
+	if err != nil {
+		return false, err
+	}
+	return !os.SameFile(openInfo, pathInfo), nil
 }
 
 func (follower *eventLogFollower) close() {
@@ -469,11 +465,11 @@ func printEvents(invocation *invocation, events []map[string]any, options events
 	if len(events) > 0 {
 		return
 	}
-	selection := "any events"
 	if options.filter.targetQuery != "" || len(options.filter.kinds) > 0 {
-		selection = "any events that match --target and --kind"
+		fmt.Fprintf(invocation.stdout, "No events matched your filters in the last %s.\n", options.lastSpan)
+		return
 	}
-	fmt.Fprintf(invocation.stdout, "The daemon did not record %s in the last %s.\n", selection, options.lastSpan)
+	fmt.Fprintf(invocation.stdout, "No events in the log for the last %s.\n", options.lastSpan)
 }
 
 // printEvent prints the time, the kind and the description of the event on

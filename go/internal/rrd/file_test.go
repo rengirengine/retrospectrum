@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"math/rand"
@@ -13,27 +14,23 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
 
-// TestMain runs the tests, except when RRD_TEST_HOLD_LOCK contains the path
-// of a file. In that case, the process holds an exclusive lock on that file
-// for 400 ms, as the second process of TestCrossProcessLockBlocksWriter.
+// The subprocess of TestCrossProcessLockBlocksWriter holds a writer's lock
+// until the parent closes its stdin.
 func TestMain(m *testing.M) {
-	if p := os.Getenv("RRD_TEST_HOLD_LOCK"); p != "" {
-		f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if path := os.Getenv("RRD_TEST_HOLD_LOCK"); path != "" {
+		err := withOpenFile(path, true, func(openedFile) error {
+			fmt.Println("locked")
+			_, err := io.Copy(io.Discard, os.Stdin)
+			return err
+		})
 		if err != nil {
-			fmt.Println("error", err)
-			os.Exit(2)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-			fmt.Println("error", err)
-			os.Exit(2)
-		}
-		fmt.Println("locked")
-		time.Sleep(400 * time.Millisecond)
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -364,9 +361,16 @@ func TestConcurrentReadersSeeConsistentState(t *testing.T) {
 
 func TestCrossProcessLockBlocksWriter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "l.sprrd")
-	Create(path, smokeSpec(1000, 1))
+	if err := Create(path, smokeSpec(1000, 1)); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), "RRD_TEST_HOLD_LOCK="+path)
+	cmd.Stderr = os.Stderr
+	release, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -374,18 +378,34 @@ func TestCrossProcessLockBlocksWriter(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	line, _ := bufio.NewReader(out).ReadString('\n')
-	if strings.TrimSpace(line) != "locked" {
-		t.Fatalf("helper said %q", line)
+	defer func() {
+		release.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "locked\n" {
+		t.Fatalf("waiting for the child's lock: %q, %v", line, err)
 	}
-	start := time.Now()
-	if err := Update(path, 1300, make([]float64, 4)); err != nil {
+
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		close(started)
+		done <- Update(path, 1300, make([]float64, 4))
+	}()
+	<-started
+	select {
+	case err := <-done:
+		t.Fatalf("Update returned while the child held the lock: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := release.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if waited := time.Since(start); waited < 250*time.Millisecond {
-		t.Fatalf("update did not wait for the other process' lock (waited %v)", waited)
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
-	cmd.Wait()
 }
 
 func TestHostileHeaderDoesNotAllocate(t *testing.T) {

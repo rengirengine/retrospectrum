@@ -13,28 +13,38 @@ as its worker.
 Each message consists of a 4-byte big-endian length field, followed by
 that many bytes of UTF-8 JSON. Requests are at most 64 MiB long. The
 worker exits after a longer request, because it cannot read the stream
-past it. The size of responses is not limited.
+past it. Responses use the same length field.
 
 The Go worker answers the requests that are still running when standard
 input is closed. Then it exits.
 
 ## Requests and responses
 
-Each request contains an operation and its arguments.
+Each request contains an operation and its arguments. For example, a
+client can ask a new worker which version it is running. The examples
+below show the JSON payloads after removing their length fields.
 
 ```json
-{"request_id": 7, "operation": "probe.run_round", "arguments": {"probe_name": "ICMP"}}
+{"request_id": 7, "operation": "worker.describe", "arguments": {}}
+```
+
+A worker built as version 0.9.0 on an arm64 Mac returns this response.
+
+```json
+{"request_id": 7, "succeeded": true, "result": {"worker_version": "0.9.0", "operating_system": "darwin", "architecture": "arm64"}}
 ```
 
 `request_id` is an unsigned integer of your choice. You can send requests
-concurrently and match the responses by their `request_id`.
-
-Each response contains the `request_id` of its request, and either a
-`result` or an `error`.
+concurrently and match the responses by their `request_id`. Wait for a
+successful `configuration.load` response before asking the worker to
+measure a round. A request for a round before then receives an error.
 
 ```json
-{"request_id": 7, "succeeded": true, "result": { ... }}
-{"request_id": 8, "succeeded": false, "error": {"kind": "invalid_arguments", "message": "the loaded configuration does not contain a probe \"Nope\" (its probes are ICMP, TCPPing)"}}
+{"request_id": 8, "operation": "probe.run_round", "arguments": {"probe_name": "ICMP"}}
+```
+
+```json
+{"request_id": 8, "succeeded": false, "error": {"kind": "configuration_not_loaded", "message": "the worker has not loaded a configuration yet (send configuration.load first)"}}
 ```
 
 The `kind` field of an error takes one of these values.
@@ -91,9 +101,15 @@ loaded probes, targets, alerts and mail settings.
   `comment`.
 * `mail` has `sender` and `sendmail_program`.
 
-Recipients have the form `{"recipient_kind": "desktop_notification" |
-"email" | "program", "email_address": "...", "program_path": "..."}`.
-Fields that do not apply are empty strings.
+Each recipient has three fields. For example, an email recipient is
+represented as follows.
+
+```json
+{"recipient_kind": "email", "email_address": "oncall@example.org", "program_path": ""}
+```
+
+A `program` recipient has a `program_path` and an empty `email_address`.
+A `desktop_notification` recipient has an empty string in both fields.
 
 ### `probe.run_round`
 
@@ -145,3 +161,5 @@ pattern matches. It is also true when `earlier_rounds_unknown` is true and
 the pattern would match for some values of the unknown rounds. The
 daemon then does not clear an active alert (see
 [DESIGN.md](DESIGN.md#alert-state)).
+
+[Documentation](README.md)

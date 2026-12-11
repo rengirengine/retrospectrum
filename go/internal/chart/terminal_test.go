@@ -121,16 +121,17 @@ func TestTerminalChartShapes(t *testing.T) {
 		t.Fatalf("lost pings %q, want a cross for round 5 and 3 for rounds 9 to 11", got)
 	}
 	for _, want := range []string{
-		"The line is the median round-trip time. It averaged 20.4 ms, with a standard deviation of 8.25 ms. " +
-			"It ranged from 15.0 ms at 22:18 to 33.0 ms at 23:03. The smoke around it",
-		"17.3% of all pings were lost. Each digit below the times is the most pings that one round lost near that time, out of 10. " +
-			"A cross means that a round lost all of its pings. The probe sends 10 FPing pings every 5 minutes. 11 of 12 rounds were measured.",
+		"The line represents the median round-trip time. The recorded medians averaged 20.4 ms, with a standard deviation of 8.25 ms. " +
+			"The minimum was 15.0 ms at 22:18 and the maximum was 33.0 ms at 23:03. The smoke around the line shows the spread of ping times. " +
+			"Darker areas indicate more pings with similar times.",
+		"Packet loss was 17.3%. Each digit below the time axis shows the maximum number of pings lost in a single round near that time (out of 10). " +
+			"A cross marks the maximum loss count (10 out of 10). The probe sends 10 FPing pings every 5 minutes. The chart has data for 11 of 12 rounds.",
 	} {
 		if !strings.Contains(figure.caption, want) {
 			t.Errorf("caption lacks %q:\n%s", want, figure.caption)
 		}
 	}
-	if strings.Contains(figure.caption, "green") {
+	if strings.Contains(strings.ToLower(figure.caption), "green") {
 		t.Errorf("the caption of a chart without colors must not mention them:\n%s", figure.caption)
 	}
 	if strings.Contains(text, "·") {
@@ -188,7 +189,7 @@ func TestTerminalColorFollowsNoColorConvention(t *testing.T) {
 		t.Fatal("ColorAlways must color the loss-free median green")
 	}
 	words := strings.Fields(regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString(colored.String(), ""))
-	if !strings.Contains(strings.Join(words, " "), "The line is green where the rounds did not lose pings.") {
+	if !strings.Contains(strings.Join(words, " "), "Green indicates zero loss.") {
 		t.Fatalf("the caption of a chart in color must explain the colors:\n%s", colored.String())
 	}
 	t.Setenv("NO_COLOR", "1")
@@ -202,8 +203,8 @@ func TestTerminalColorFollowsNoColorConvention(t *testing.T) {
 // while its numbers are in the default color.
 func TestCaptionNumbersStandOut(t *testing.T) {
 	renderer := &terminalRenderer{useColor: true}
-	got := renderer.paintCaptionLine("It averaged 23.1 ms, out of 20.")
-	want := "\x1b[90mIt averaged \x1b[0m23.1 ms\x1b[90m, out of \x1b[0m20\x1b[90m.\x1b[0m"
+	got := renderer.paintCaptionLine("The minimum was 19.6 ms at 09:35.")
+	want := "\x1b[90mThe minimum was \x1b[0m19.6 ms\x1b[90m at \x1b[0m09:35\x1b[90m.\x1b[0m"
 	if got != want {
 		t.Fatalf("paintCaptionLine() = %q, want %q", got, want)
 	}
